@@ -1,0 +1,11 @@
+.git-local/
+.idea/
+.env
+.env.*
+!.env.example
+logs/
+storage/
+bin/
+*.test
+coverage.*
+.DS_Store

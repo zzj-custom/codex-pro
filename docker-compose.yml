@@ -1,0 +1,69 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      APP_MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:?run make init-env}
+      APP_REDIS_PASSWORD: ${APP_REDIS_PASSWORD:?run make init-env}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:?run make init-env}
+      APP_SMTP_HOST: ${APP_SMTP_HOST:-smtp.qq.com}
+      APP_SMTP_PORT: ${APP_SMTP_PORT:-465}
+      APP_SMTP_USE_SSL: ${APP_SMTP_USE_SSL:-true}
+      APP_SMTP_USERNAME: ${APP_SMTP_USERNAME:-}
+      APP_SMTP_PASSWORD: ${APP_SMTP_PASSWORD:-}
+    volumes:
+      - ./configs:/app/configs:ro
+      - images:/app/storage/images
+      - logs:/app/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/images?page_size=1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: app
+      MYSQL_USER: codex
+      MYSQL_PASSWORD: ${APP_MYSQL_PASSWORD:?run make init-env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?run make init-env}
+    volumes:
+      - db:/var/lib/mysql
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=tcp -h127.0.0.1 -ucodex app -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${APP_REDIS_PASSWORD:?run make init-env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    volumes:
+      - cache:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db:
+  cache:
+  images:
+  logs:

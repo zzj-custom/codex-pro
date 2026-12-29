@@ -1,0 +1,10 @@
+**
+!go.mod
+!go.sum
+!internal/
+!internal/**
+!cmd/
+!cmd/**
+!configs/
+!configs/config*.toml
+**/*_test.go

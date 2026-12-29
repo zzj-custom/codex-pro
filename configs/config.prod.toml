@@ -1,0 +1,8 @@
+[app]
+env = "prod"
+
+[mysql]
+addr = "mysql:3306"
+
+[redis]
+addr = "redis:6379"
