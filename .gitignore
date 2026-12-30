@@ -6,6 +6,7 @@
 logs/
 storage/
 bin/
+*_test.go
 *.test
 coverage.*
 .DS_Store
