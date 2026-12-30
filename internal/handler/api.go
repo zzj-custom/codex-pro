@@ -18,6 +18,7 @@ import (
 )
 
 type API struct {
+	Weather *WeatherStream
 	Auth    service.Auth
 	Content *service.Content
 }
@@ -34,11 +35,15 @@ var digits = regexp.MustCompile("^[0-9]{6}$")
 func parse(c *gin.Context, login bool) (credentials, bool) {
 	var in credentials
 	dec := json.NewDecoder(c.Request.Body)
-	err := dec.Decode(&in)
+	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+		pkg.Reply(c, nil, pkg.BadInput)
+		return in, false
+	}
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
-	addr, e := mail.ParseAddress(in.Email)
+	addr, err := mail.ParseAddress(in.Email)
 	local, _, _ := strings.Cut(in.Email, "@")
-	if err != nil || dec.Decode(new(any)) != io.EOF || e != nil || len(in.Email) > 128 || addr.Address != in.Email || len(local) > 64 || login && !digits.MatchString(in.Code) {
+	if err != nil || addr.Address != in.Email || len(in.Email) > 128 || len(local) > 64 ||
+		login && !digits.MatchString(in.Code) {
 		pkg.Reply(c, nil, pkg.BadInput)
 		return in, false
 	}
@@ -95,11 +100,19 @@ func (a API) List(c *gin.Context) {
 	start, e3 := date(c, "start_date")
 	end, e4 := date(c, "end_date")
 	downloaded, e5 := strconv.ParseBool(c.DefaultQuery("only_downloaded", "true"))
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || page < 1 || size < 1 || size > 100 || end != "" && start > end {
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil ||
+		page < 1 || size < 1 || size > 100 || end != "" && start > end {
 		pkg.Reply(c, nil, pkg.BadInput)
 		return
 	}
-	f := repository.Filter{Page: int(page), Size: int(size), Start: start, End: end, Keyword: c.Query("keyword"), Downloaded: downloaded}
+	f := repository.Filter{
+		Page:       int(page),
+		Size:       int(size),
+		Start:      start,
+		End:        end,
+		Keyword:    c.Query("keyword"),
+		Downloaded: downloaded,
+	}
 	data, err := a.Content.List(c.Request.Context(), c.GetUint64("user_id"), f)
 	pkg.Reply(c, data, err)
 }

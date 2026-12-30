@@ -24,7 +24,8 @@ func TestRecoveryAndRedaction(t *testing.T) {
 	engine.Use(Recovery(cfg, sink), RequestID, RequestLog(cfg.RequestLog))
 	engine.NoRoute(func(c *gin.Context) { panic("untrusted input") })
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/missing?token=private", strings.NewReader(`{"items":[{"password":"private","Secret":"private","email":"private","Code":"private"}]}`))
+	body := `{"items":[{"password":"private","Secret":"private","email":"private","Code":"private"}]}`
+	req := httptest.NewRequest("POST", "/missing?token=private", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-Id", "known-id")
 	engine.ServeHTTP(w, req)
@@ -32,13 +33,16 @@ func TestRecoveryAndRedaction(t *testing.T) {
 		t.Fatal(w)
 	}
 	row := sink.rows[0]
-	if row.StatusCode != 500 || row.ErrorMsg != "panic" || row.RequestID != "known-id" || !strings.Contains(row.RequestBody, "***") {
+	if row.StatusCode != 500 || row.ErrorMsg != "panic" ||
+		row.RequestID != "known-id" || !strings.Contains(row.RequestBody, "***") {
 		t.Fatal(row)
 	}
-	if strings.Contains(row.RequestBody+row.RawQuery+row.ResponseBody, "private") || strings.Contains(w.Body.String(), "untrusted input") {
+	if strings.Contains(row.RequestBody+row.RawQuery+row.ResponseBody, "private") ||
+		strings.Contains(w.Body.String(), "untrusted input") {
 		t.Fatal("sensitive info exposed")
 	}
 }
+
 func TestInvalidJSONIsNotLogged(t *testing.T) {
 	if strings.Contains(summary([]byte(`{"password":"private`), 128), "private") {
 		t.Fatal("incomplete credential leaked")

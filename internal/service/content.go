@@ -27,15 +27,12 @@ type Page struct {
 }
 
 func (s *Content) decorate(ctx context.Context, uid uint64, items []model.Image) error {
-	ids := make([]uint64, len(items))
-	for i, im := range items {
-		ids[i] = im.ID
-	}
-	liked, err := s.Store.Liked(ctx, uid, ids)
+	liked, err := s.Store.Liked(ctx, uid, items)
 	if err != nil {
 		return err
 	}
-	for i, id := range ids {
+	for i := range items {
+		id := items[i].ID
 		items[i].IsLiked = liked[id]
 		items[i].DownloadURL = fmt.Sprintf("/api/v1/images/%d/download", id)
 	}

@@ -68,7 +68,11 @@ func (m Mailer) Send(ctx context.Context, to, code string, ttl time.Duration) er
 			return err
 		}
 		from := (&mail.Address{Name: c.FromName, Address: c.Username}).String()
-		_, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n您的登录验证码为 %s，有效期 %s。请勿转发。\r\n", from, to, mime.QEncoding.Encode("UTF-8", "每日图集登录验证码"), code, ttl)
+		const message = "From: %s\r\nTo: %s\r\nSubject: %s\r\n" +
+			"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" +
+			"您的登录验证码为 %s，有效期 %s。请勿转发。\r\n"
+		subject := mime.QEncoding.Encode("UTF-8", "每日图集登录验证码")
+		_, err = fmt.Fprintf(w, message, from, to, subject, code, ttl)
 		if err != nil {
 			return err
 		}

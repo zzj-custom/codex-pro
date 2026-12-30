@@ -47,7 +47,10 @@ func start(path string, listener *os.File) (*process, error) {
 	p := &process{cmd, make(chan error, 1)}
 	go func() { p.done <- cmd.Wait() }()
 	ready := make(chan error, 1)
-	go func() { _, e := io.ReadFull(read, make([]byte, 1)); ready <- e }()
+	go func() {
+		_, err := io.ReadFull(read, make([]byte, 1))
+		ready <- err
+	}()
 	select {
 	case err = <-ready:
 		if err == nil {

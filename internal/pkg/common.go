@@ -18,16 +18,17 @@ type Problem struct {
 func (p *Problem) Error() string { return p.Message }
 
 var (
-	BadInput     = &Problem{40000, "请求参数错误"}
-	InvalidCode  = &Problem{40001, "验证码错误或已过期"}
-	Unauthorized = &Problem{40100, "请登录或重新登录"}
-	Forbidden    = &Problem{40300, "无权访问"}
-	Missing      = &Problem{40400, "资源不存在"}
-	Conflict     = &Problem{40900, "资源状态冲突"}
-	Limited      = &Problem{42900, "请求过于频繁，请稍后重试"}
-	TooMany      = &Problem{42900, "验证码错误次数过多已失效"}
-	Internal     = &Problem{50000, "服务器内部错误"}
-	Upstream     = &Problem{50200, "上游服务异常"}
+	BadInput           = &Problem{40000, "请求参数错误"}
+	InvalidCode        = &Problem{40001, "验证码错误或已过期"}
+	Unauthorized       = &Problem{40100, "请登录或重新登录"}
+	Forbidden          = &Problem{40300, "无权访问"}
+	Missing            = &Problem{40400, "资源不存在"}
+	Conflict           = &Problem{40900, "资源状态冲突"}
+	Limited            = &Problem{42900, "请求过于频繁，请稍后重试"}
+	TooMany            = &Problem{42900, "验证码错误次数过多已失效"}
+	Internal           = &Problem{50000, "服务器内部错误"}
+	WeatherUnavailable = &Problem{50300, "天气服务暂不可用"}
+	Upstream           = &Problem{50200, "上游服务异常"}
 )
 
 type contextKey int
@@ -49,7 +50,11 @@ func Log(ctx context.Context) *slog.Logger {
 	return l
 }
 
-func ID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func ID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 func Date(raw string) (string, error) {
 	for _, format := range []string{"20060102", time.DateOnly} {

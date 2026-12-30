@@ -7,4 +7,8 @@
 !cmd/**
 !configs/
 !configs/config*.toml
+!bin/
+bin/*
+!bin/server-linux-arm64
+!bin/server-linux-amd64
 **/*_test.go

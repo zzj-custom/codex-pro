@@ -43,17 +43,19 @@ func (a Auth) sign(c Claims) string {
 // 校验签发者、签发时间、过期时间和会话标识，最后确认服务端仍认可该会话。
 func (a Auth) Authenticate(ctx context.Context, token string) (Claims, error) {
 	var c Claims
-	p := strings.Split(token, ".")
-	if len(p) != 3 || p[0] != jwtHeader {
+	body, signature, ok := strings.CutLast(token, ".")
+	payload, validHeader := strings.CutPrefix(body, jwtHeader+".")
+	if !ok || !validHeader || strings.Contains(payload, ".") {
 		return c, pkg.Unauthorized
 	}
-	sig, err := b64.DecodeString(p[2])
-	if err != nil || !hmac.Equal(sig, a.mac(p[0]+"."+p[1])) {
+	sig, err := b64.DecodeString(signature)
+	if err != nil || !hmac.Equal(sig, a.mac(body)) {
 		return c, pkg.Unauthorized
 	}
-	raw, err := b64.DecodeString(p[1])
+	raw, err := b64.DecodeString(payload)
 	now := time.Now().Unix()
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Issuer != a.Config.JWTIssuer || c.Expires <= now || c.Issued > now || c.UID == 0 || c.JTI == "" {
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.Issuer != a.Config.JWTIssuer ||
+		c.Expires <= now || c.Issued > now || c.UID == 0 || c.JTI == "" {
 		return c, pkg.Unauthorized
 	}
 	uid, err := a.Cache.Get(ctx, "auth:token:"+c.JTI)

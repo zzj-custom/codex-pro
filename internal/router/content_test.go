@@ -12,15 +12,33 @@ func TestImages(t *testing.T) {
 	f := setup(t)
 	f.image(t)
 	f.db.Create(&model.Image{BingDate: "20261228", Copyright: "雪山", DownloadStatus: 2, RawJSON: "{}"})
-	for _, q := range []string{"page=0", "page_size=101", "start_date=20260231", "start_date=20261229&end_date=20261201", "only_downloaded=bad"} {
+	for _, q := range []string{
+		"page=0", "page_size=101", "start_date=20260231",
+		"start_date=20261229&end_date=20261201", "only_downloaded=bad",
+	} {
 		f.call(t, "GET", "/images?"+q, "", "", 400)
 	}
-	data := f.call(t, "GET", "/images?keyword=雪山&start_date=2026-12-28&end_date=20261229&page_size=1&page=2&only_downloaded=false", "", "", 200)
+	path := "/images?keyword=雪山&start_date=2026-12-28&end_date=20261229" +
+		"&page_size=1&page=2&only_downloaded=false"
+	data := f.call(t, "GET", path, "", "", 200)
 	if data["total"] != float64(2) || data["items"].([]any)[0].(map[string]any)["date"] != "20261228" {
 		t.Fatal(data)
 	}
 	if f.call(t, "GET", "/images", "", "", 200)["total"] != float64(1) {
 		t.Fatal("default filter")
+	}
+}
+
+func TestImagesEmptyPage(t *testing.T) {
+	f := setup(t)
+	f.image(t)
+	token := f.login(t)
+	for _, auth := range []string{"", token} {
+		data := f.call(t, "GET", "/images?page=2&page_size=1", "", auth, 200)
+		items, ok := data["items"].([]any)
+		if !ok || len(items) != 0 || data["total"] != float64(1) {
+			t.Fatal(data)
+		}
 	}
 }
 
@@ -47,11 +65,14 @@ func TestDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := f.request("GET", path, "", "")
-	if w.Code != 200 || w.Body.String() != "0123456789" || w.Header().Get("ETag") != `"abcd"` || w.Header().Get("Content-Length") != "10" || w.Header().Get("Content-Type") != "image/jpeg" {
+	if w.Code != 200 || w.Body.String() != "0123456789" ||
+		w.Header().Get("ETag") != `"abcd"` || w.Header().Get("Content-Length") != "10" ||
+		w.Header().Get("Content-Type") != "image/jpeg" {
 		t.Fatal(w)
 	}
 	w = f.request("GET", path+"?inline=true", "", "", "Range", "bytes=1-3")
-	if w.Code != 206 || w.Body.String() != "123" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline") {
+	if w.Code != 206 ||
+		w.Body.String() != "123" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline") {
 		t.Fatal(w)
 	}
 	if f.request("GET", path, "", "", "If-None-Match", `"abcd"`).Code != 304 {
@@ -86,7 +107,10 @@ func TestPutLike(t *testing.T) {
 			t.Fatal(data)
 		}
 	}
-	if f.call(t, "GET", "/images/1", "", token, 200)["is_liked"] != true || f.call(t, "GET", "/images", "", token, 200)["items"].([]any)[0].(map[string]any)["is_liked"] != true {
+	detail := f.call(t, "GET", "/images/1", "", token, 200)
+	list := f.call(t, "GET", "/images", "", token, 200)
+	first := list["items"].([]any)[0].(map[string]any)
+	if detail["is_liked"] != true || first["is_liked"] != true {
 		t.Fatal("missing liked state")
 	}
 }
@@ -107,9 +131,14 @@ func TestDeleteLike(t *testing.T) {
 
 func TestDailyQuotes(t *testing.T) {
 	f := setup(t)
-	today := time.Now().UTC().Format("20060102")
+	now := time.Now().UTC()
+	today := now.Format("20060102")
 	f.db.Create(&model.DailyQuote{QuoteDate: today, Content: "Test", Note: "测试", RawJSON: "{}"})
-	for _, path := range []string{"/daily-quotes", "/daily-quotes?date=" + today, "/daily-quotes?date=" + time.Now().UTC().Format(time.DateOnly)} {
+	for _, path := range []string{
+		"/daily-quotes",
+		"/daily-quotes?date=" + today,
+		"/daily-quotes?date=" + now.Format(time.DateOnly),
+	} {
 		data := f.call(t, "GET", path, "", "", 200)
 		if data["date"] != today || data["is_fallback"] != false || data["note"] != "测试" {
 			t.Fatal(data)

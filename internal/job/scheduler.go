@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"sync"
@@ -15,9 +16,11 @@ import (
 	"codex-pro/internal/model"
 	"codex-pro/internal/pkg"
 	"codex-pro/internal/repository"
+	"codex-pro/internal/service"
 )
 
 type Scheduler struct {
+	Weather *service.Weather
 	Config  config.Config
 	Zone    *time.Location
 	Client  crawler.Client
@@ -38,9 +41,13 @@ func (s *Scheduler) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	for _, task := range []struct{ name, spec, trigger string }{
-		{"bing", cfg.BingSpec, "cron"}, {"quote", cfg.QuoteSpec, "cron"}, {"cleanup", cfg.CleanupSpec, "cron"}, {"quote", cfg.QuoteRetrySpec, "retry"},
+		{"weather", fmt.Sprintf("*/%d * * * *", int(service.WeatherInterval/time.Minute)), "cron"},
+		{"bing", cfg.BingSpec, "cron"},
+		{"quote", cfg.QuoteSpec, "cron"},
+		{"cleanup", cfg.CleanupSpec, "cron"},
+		{"quote", cfg.QuoteRetrySpec, "retry"},
 	} {
-		if task.trigger == "retry" && task.spec == "" {
+		if task.name == "weather" && s.Weather == nil || task.trigger == "retry" && task.spec == "" {
 			continue
 		}
 		schedule, err := parser.Parse(task.spec)
@@ -53,7 +60,10 @@ func (s *Scheduler) Start() error {
 	}
 	s.timer.Start()
 	if cfg.RunOnStartup {
-		for _, name := range []string{"bing", "quote"} {
+		for _, name := range []string{"weather", "bing", "quote"} {
+			if name == "weather" && s.Weather == nil {
+				continue
+			}
 			s.startup.Go(func() { s.run(ctx, name, "startup") })
 		}
 	}
@@ -74,9 +84,10 @@ func (s *Scheduler) run(parent context.Context, name, trigger string) {
 	cfg := s.Config.Cron
 	ctx, cancel := context.WithTimeout(parent, cfg.Timeout)
 	defer cancel()
-	today := time.Now().In(s.Zone).Format("20060102")
+	started := time.Now()
+	today := started.In(s.Zone).Format("20060102")
 	log := slog.With("job", name, "trigger", trigger, "date", today)
-	run := model.JobRunLog{Name: name, Trigger: trigger, StartedAt: time.Now(), Status: "success"}
+	run := model.JobRunLog{Name: name, Trigger: trigger, StartedAt: started, Status: "success"}
 	var err error
 	defer func() {
 		if recover() != nil {
@@ -84,7 +95,7 @@ func (s *Scheduler) run(parent context.Context, name, trigger string) {
 			log.Error("job panic", "stack", string(debug.Stack()))
 		}
 		run.FinishedAt = time.Now()
-		run.ElapsedMS = time.Since(run.StartedAt).Milliseconds()
+		run.ElapsedMS = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
 		if err != nil {
 			run.Status = "failed"
 			run.ErrorMsg = err.Error()
@@ -98,7 +109,8 @@ func (s *Scheduler) run(parent context.Context, name, trigger string) {
 		}
 	}()
 	log.Info("job started")
-	if cfg.EnableLock {
+	// 天气刷新与订阅切换共用短时锁，不能再持有按天的任务锁，否则异常退出后会漏掉多个窗口。
+	if cfg.EnableLock && name != "weather" {
 		// 锁以业务日期隔离。随机所有者标识与 Lua 比较删除配合，确保旧任务不能释放新实例获得的锁。
 		key, owner := "lock:job:"+name+":"+today, pkg.ID()
 		var ok bool
@@ -119,6 +131,8 @@ func (s *Scheduler) run(parent context.Context, name, trigger string) {
 		}()
 	}
 	switch name {
+	case "weather":
+		err = s.Weather.Refresh(ctx)
 	case "bing":
 		run.FileSize, err = s.bing(ctx, today, trigger == "startup")
 	case "quote":
@@ -167,7 +181,7 @@ func (s *Scheduler) bing(ctx context.Context, today string, missingOnly bool) (i
 // quote 将延迟重试作为独立调度项。当天已有数据就跳过重试，避免上游更新较晚时用昨天的内容覆盖今天。
 func (s *Scheduler) quote(ctx context.Context, today string, missingOnly bool) error {
 	if missingOnly {
-		if _, err := s.Store.Quote(ctx, today, false); err != pkg.Missing {
+		if _, err := s.Store.Quote(ctx, today, false); !errors.Is(err, pkg.Missing) {
 			return err
 		}
 	}

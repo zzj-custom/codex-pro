@@ -66,7 +66,13 @@ func (a Auth) Send(ctx context.Context, email, ip string) (Sent, error) {
 		return Sent{}, err
 	}
 	plain := strconv.Itoa(100000 + int(n.Int64()))
-	c := model.EmailCode{Email: email, Code: a.digest(email, plain), Scene: "login", ExpiredAt: time.Now().Add(cfg.CodeTTL), SendIP: ip}
+	c := model.EmailCode{
+		Email:     email,
+		Code:      a.digest(email, plain),
+		Scene:     "login",
+		ExpiredAt: time.Now().Add(cfg.CodeTTL),
+		SendIP:    ip,
+	}
 	if err = a.Store.Issue(ctx, &c, cfg.CodeResendInterval); err != nil {
 		return Sent{}, err
 	}
@@ -120,8 +126,13 @@ func (a Auth) Login(ctx context.Context, email, code, ip string) (Login, error) 
 	now := time.Now()
 	session := model.Session{JTI: pkg.ID(), ExpiresAt: now.Add(cfg.AccessTokenTTL)}
 	v, err := a.Store.Verify(ctx, repository.LoginAttempt{
-		Email: email, IP: ip, Digest: digest, MaxAttempts: cfg.MaxVerifyAttempts,
-		CachedID: cached.ID, CachedHash: cached.Hash, CachedMatch: hit,
+		Email:       email,
+		IP:          ip,
+		Digest:      digest,
+		MaxAttempts: cfg.MaxVerifyAttempts,
+		CachedID:    cached.ID,
+		CachedHash:  cached.Hash,
+		CachedMatch: hit,
 	}, &session)
 	log := pkg.Log(ctx).With("email", email[:1]+"***", "redis_hit", v.MatchedCache)
 	// 计数键带上验证码主键，上一轮的错误次数不会影响重新发送后的新验证码。
@@ -145,5 +156,11 @@ func (a Auth) Login(ctx context.Context, email, code, ip string) (Login, error) 
 	token := a.sign(Claims{u.ID, email, session.JTI, cfg.JWTIssuer, now.Unix(), session.ExpiresAt.Unix()})
 	cacheError(ctx, a.Cache.Set(ctx, "auth:token:"+session.JTI, strconv.FormatUint(u.ID, 10), cfg.AccessTokenTTL))
 	log.Info("login succeeded", "user_id", u.ID, "new_user", v.New)
-	return Login{token, "Bearer", int64(cfg.AccessTokenTTL.Seconds()), v.New, Profile{u.ID, email, u.Nickname, u.Avatar}}, nil
+	return Login{
+		AccessToken: token,
+		TokenType:   "Bearer",
+		Expires:     int64(cfg.AccessTokenTTL.Seconds()),
+		New:         v.New,
+		User:        Profile{ID: u.ID, Email: email, Nickname: u.Nickname, Avatar: u.Avatar},
+	}, nil
 }

@@ -36,13 +36,17 @@ func (c Client) get(ctx context.Context, link string, read func(*http.Response) 
 	return pkg.Retry(ctx, c.Config.RetryCount, c.Config.RetryBackoff, func() error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: invalid upstream URL", pkg.Permanent)
 		}
 		req.Header.Set("User-Agent", c.Config.UserAgent)
 		req.Header.Set("Referer", req.URL.Scheme+"://"+req.URL.Host+"/")
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
-			return err
+			// url.Error 含完整请求地址。任务失败原因会写入日志和数据库，只保留错误类型。
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("upstream request failed: %T", errors.Unwrap(err))
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -74,7 +78,7 @@ func (c Client) Bing(ctx context.Context) (model.Image, error) {
 	var im model.Image
 	u, err := url.Parse(c.Config.Bing.APIURL)
 	if err != nil {
-		return im, err
+		return im, errors.New("invalid Bing API URL")
 	}
 	params := u.Query()
 	params.Set("format", "js")
@@ -97,9 +101,17 @@ func (c Client) Bing(ctx context.Context) (model.Image, error) {
 	if err != nil || !strings.HasPrefix(b.URLBase, "/") || strings.HasPrefix(b.URLBase, "//") {
 		return im, errors.New("invalid Bing metadata")
 	}
-	im = model.Image{BingDate: date, FullStartDate: b.FullStartDate, Title: b.Title, Copyright: b.Copyright, CopyrightLink: b.CopyrightLink, URLBase: b.URLBase,
-		UHDURL: u.Scheme + "://" + u.Host + b.URLBase + "_UHD.jpg", RawJSON: string(data.Images[0]), CrawledAt: time.Now()}
-	return im, nil
+	return model.Image{
+		BingDate:      date,
+		FullStartDate: b.FullStartDate,
+		Title:         b.Title,
+		Copyright:     b.Copyright,
+		CopyrightLink: b.CopyrightLink,
+		URLBase:       b.URLBase,
+		UHDURL:        u.Scheme + "://" + u.Host + b.URLBase + "_UHD.jpg",
+		RawJSON:       string(data.Images[0]),
+		CrawledAt:     time.Now(),
+	}, nil
 }
 
 // Quote 兼容 date 和 dateline 两种日期字段，保留服务方实际发布的日期。
@@ -121,5 +133,19 @@ func (c Client) Quote(ctx context.Context) (model.DailyQuote, error) {
 	if err != nil || data.Content == "" || data.Note == "" {
 		return q, errors.New("incomplete quote")
 	}
-	return model.DailyQuote{QuoteDate: date, Content: data.Content, Note: data.Note, Translation: data.Translation, Author: data.Author, Caption: data.Caption, Picture: data.Picture, Picture2: data.Picture2, TTS: data.TTS, LikeCountRaw: strings.Trim(string(data.Love), "\""), Source: "iciba", RawJSON: string(raw), CrawledAt: time.Now()}, nil
+	return model.DailyQuote{
+		QuoteDate:    date,
+		Content:      data.Content,
+		Note:         data.Note,
+		Translation:  data.Translation,
+		Author:       data.Author,
+		Caption:      data.Caption,
+		Picture:      data.Picture,
+		Picture2:     data.Picture2,
+		TTS:          data.TTS,
+		LikeCountRaw: strings.Trim(string(data.Love), "\""),
+		Source:       "iciba",
+		RawJSON:      string(raw),
+		CrawledAt:    time.Now(),
+	}, nil
 }

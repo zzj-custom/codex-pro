@@ -25,3 +25,11 @@
 - 提交前执行 `gofmt -w cmd internal`、`make lint`、`make test`、`make build`。编排变更另执行 `make init-env` 和 `docker compose config --quiet`。
 - 数据库并发、容器信号和线上接口延迟需要在隔离的 MySQL、Redis 和 Docker 环境复验。SQLite 的单连接测试不能证明 InnoDB 行锁行为。
 - 保留用户已有修改和数据卷。不要将 `docker compose down -v` 作为常规重启操作。
+
+## 天气订阅与采集
+
+- 前端通过 `/api/v1/weather/ws?address=上海市` 订阅。所有连接共享一个当前地区，新连接未传地址时选择北京市（`110000`）。只有握手并成功取得天气后才能切换地区。旧连接跟随切换，不能各自触发定时采集。
+- 高德 Web 服务 Key 通过 `APP_WEATHER_AMAP_KEY` 注入。不得记录 Key、含查询串的上游 URL、原始地址或 WebSocket 消息正文。测试只能使用模拟上游。
+- `internal/crawler/amap.go` 负责地址解析和高德实况、预报合并。按北京时间匹配当日预报，取日夜温度的较高、较低值。采集时间和高德发布时间必须分开。
+- 每十分钟只更新当前地区。首次订阅、切换、启动补抓和定时任务都使用 `codex:lock:weather`。先按 `(adcode, slot)` 唯一键写入 `codex_weather`，再核验锁所有者并整体覆盖 `codex:weather:current`。禁止按地区累积 Redis 天气记录，失败时保留原值。
+- 天气键覆盖与 `codex:weather:updated` 频道通知须在同一 Lua 脚本中执行。每个工作进程共享一个 Redis 订阅，收到通知即回读并主动推送。注册和重连时同步最新值，按地区及采集时间去重。禁止定时轮询天气键。关停时取消订阅并等待升级连接退出后再关闭请求日志队列。用真实 Gin WebSocket 测试验证首帧、切换、持续推送和退出，用模拟时钟验证定时任务。

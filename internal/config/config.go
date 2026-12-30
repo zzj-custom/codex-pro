@@ -97,21 +97,31 @@ func (c Config) validate() error {
 	}
 	s, a, l, j := c.Server, c.Auth, c.RequestLog, c.Cron
 	switch {
+	case c.Weather != (Weather{}) && (strings.TrimSpace(c.Weather.AmapKey) != c.Weather.AmapKey ||
+		c.Weather.Timeout < time.Second || c.Weather.Timeout >= time.Minute || c.Weather.RequestsPerHour < 1):
+		return errors.New("invalid weather settings")
 	case len(a.JWTSecret) < 32:
 		return errors.New("APP_JWT_SECRET must contain at least 32 bytes")
 	case c.MySQL.Database != "app" || c.MySQL.TablePrefix != "codex_":
 		return errors.New("expected app.codex_ schema")
-	case s.Port < 1 || s.Port > 65535 || s.RequestsPerSecond < 1 || s.MaxRequestBodyBytes < 1 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.ShutdownTimeout <= 0:
+	case s.Port < 1 || s.Port > 65535 || s.RequestsPerSecond < 1 || s.MaxRequestBodyBytes < 1 ||
+		s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.ShutdownTimeout <= 0:
 		return errors.New("invalid server limits")
 	case s.Mode != "release" && s.Mode != "test" && s.Mode != "debug":
 		return errors.New("invalid server mode")
-	case a.CodeLength != 6 || a.CodeTTL < time.Second || a.CodeResendInterval < time.Second || a.AccessTokenTTL < time.Second || a.SendPerHour < 1 || a.LoginPerHour < 1 || a.MaxVerifyAttempts < 1:
+	case a.CodeLength != 6 || a.CodeTTL < time.Second || a.CodeResendInterval < time.Second ||
+		a.AccessTokenTTL < time.Second ||
+		a.SendPerHour < 1 || a.LoginPerHour < 1 || a.MaxVerifyAttempts < 1:
 		return errors.New("invalid auth limits")
-	case l.QueueSize < 1 || l.BatchSize < 1 || l.WorkerCount < 1 || l.FlushInterval <= 0 || l.MaxBodyLength < 1 || l.MaxBodyLength > 65535 || l.RetentionDays < 1:
+	case l.QueueSize < 1 || l.BatchSize < 1 || l.WorkerCount < 1 || l.FlushInterval <= 0 ||
+		l.MaxBodyLength < 1 || l.MaxBodyLength > 65535 || l.RetentionDays < 1:
 		return errors.New("invalid request log limits")
 	case j.Timeout <= 0 || j.EnableLock && j.LockTTL <= j.Timeout:
 		return errors.New("job timeout must be positive and shorter than lock TTL")
-	case c.Storage.ImageDir == "" || c.Storage.MaxImageBytes <= 10240 || c.Crawler.HTTPTimeout <= 0 || c.Crawler.RetryBackoff <= 0 || c.Crawler.RetryCount < 0 || c.Crawler.RetryCount > 10 || c.SMTP.Timeout <= 0 || c.SMTP.RetryCount < 0 || c.SMTP.RetryCount > 5:
+	case c.Storage.ImageDir == "" || c.Storage.MaxImageBytes <= 10240 ||
+		c.Crawler.HTTPTimeout <= 0 || c.Crawler.RetryBackoff <= 0 ||
+		c.Crawler.RetryCount < 0 || c.Crawler.RetryCount > 10 ||
+		c.SMTP.Timeout <= 0 || c.SMTP.RetryCount < 0 || c.SMTP.RetryCount > 5:
 		return errors.New("invalid storage or upstream settings")
 	}
 	return nil

@@ -1,6 +1,6 @@
 # 由当前 go 命令自动选择标准库，避免 shell 遗留 GOROOT 引用旧补丁版本。
 unexport GOROOT
-.PHONY: build run test lint init-env deploy reload git-init
+.PHONY: build run test lint init-env deploy deploy-local reload git-init
 build:
 	go build -o bin/server ./cmd/server
 
@@ -21,11 +21,17 @@ init-env:
 	  for key in MYSQL_ROOT_PASSWORD APP_MYSQL_PASSWORD APP_REDIS_PASSWORD APP_JWT_SECRET; do \
 	    value=$$(openssl rand -hex 32); printf '%s=%s\n' "$$key" "$$value"; \
 	  done > .env; \
-	  printf 'APP_SMTP_USERNAME=\nAPP_SMTP_PASSWORD=\n' >> .env; \
+	  printf 'APP_SMTP_USERNAME=\nAPP_SMTP_PASSWORD=\nAPP_WEATHER_AMAP_KEY=\n' >> .env; \
 	fi
 
 deploy: init-env
 	docker compose up -d --build --wait
+
+# 复用宿主机的模块缓存，供 Docker 构建网络受限时使用。
+# 仅复制目标架构的 Linux 静态二进制，避免把本机开发程序打包进镜像。
+deploy-local: init-env
+	CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -ldflags="-s -w" -o bin/server-linux-$$(go env GOARCH) ./cmd/server
+	APP_BUILD_TARGET=prebuilt docker compose up -d --build --wait
 
 reload:
 	docker compose kill -s SIGHUP app

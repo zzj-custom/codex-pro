@@ -38,8 +38,13 @@ func (s Store) Images(ctx context.Context, f Filter) ([]model.Image, int64, erro
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	items := []model.Image{}
-	err := q.Order("bing_date DESC").Offset((f.Page - 1) * f.Size).Limit(f.Size).Find(&items).Error
+	offset := (f.Page - 1) * f.Size
+	// 已知当前页为空时跳过明细查询，仍按接口约定返回 []。
+	if int64(offset) >= total {
+		return []model.Image{}, total, nil
+	}
+	var items []model.Image
+	err := q.Order("bing_date DESC").Offset(offset).Limit(f.Size).Find(&items).Error
 	return items, total, err
 }
 
@@ -50,17 +55,26 @@ func (s Store) Image(ctx context.Context, id uint64) (model.Image, error) {
 }
 
 // Liked 一次读取当前页面涉及的全部点赞关系，避免每张图片分别查询一次数据库。
-func (s Store) Liked(ctx context.Context, uid uint64, ids []uint64) (map[uint64]bool, error) {
-	var found []uint64
-	liked := make(map[uint64]bool)
-	if uid == 0 || len(ids) == 0 {
-		return liked, nil
+func (s Store) Liked(ctx context.Context, uid uint64, items []model.Image) (map[uint64]bool, error) {
+	if uid == 0 || len(items) == 0 {
+		return nil, nil
 	}
-	err := s.DB.WithContext(ctx).Model(&model.ImageLike{}).Where("user_id = ? AND image_id IN ?", uid, ids).Pluck("image_id", &found).Error
+	ids := make([]uint64, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+	}
+	var found []uint64
+	err := s.DB.WithContext(ctx).Model(&model.ImageLike{}).
+		Where("user_id = ? AND image_id IN ?", uid, ids).
+		Pluck("image_id", &found).Error
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	liked := make(map[uint64]bool, len(found))
 	for _, id := range found {
 		liked[id] = true
 	}
-	return liked, err
+	return liked, nil
 }
 
 // SetLike 先锁图片再变更点赞关系，保证并发请求按同一顺序获取锁。
@@ -68,7 +82,8 @@ func (s Store) Liked(ctx context.Context, uid uint64, ids []uint64) (map[uint64]
 func (s Store) SetLike(ctx context.Context, uid, id uint64, like bool) (uint64, error) {
 	var im model.Image
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "like_count").First(&im, id).Error; err != nil {
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "like_count").First(&im, id).Error
+		if err != nil {
 			return err
 		}
 		link := model.ImageLike{UserID: uid, ImageID: id}
@@ -92,7 +107,8 @@ func (s Store) SetLike(ctx context.Context, uid, id uint64, like bool) (uint64, 
 }
 
 func (s Store) CountDownload(ctx context.Context, id uint64) error {
-	return s.DB.WithContext(ctx).Model(&model.Image{}).Where("id = ?", id).UpdateColumn("download_count", gorm.Expr("download_count + 1")).Error
+	return s.DB.WithContext(ctx).Model(&model.Image{}).Where("id = ?", id).
+		UpdateColumn("download_count", gorm.Expr("download_count + 1")).Error
 }
 
 // Quote 仅在日期未命中且调用方明确允许时查询最近一期。Session 隔离两次查询的条件，
@@ -109,23 +125,34 @@ func (s Store) Quote(ctx context.Context, date string, latest bool) (model.Daily
 }
 
 func (s Store) SaveQuote(ctx context.Context, q *model.DailyQuote) error {
-	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "quote_date"}}, UpdateAll: true}).Create(q).Error
+	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "quote_date"}},
+		UpdateAll: true,
+	}).Create(q).Error
 }
 
 func (s Store) ByDate(ctx context.Context, date string) (model.Image, error) {
 	var im model.Image
-	err := s.DB.WithContext(ctx).Where("bing_date = ?", date).Take(&im).Error
+	err := s.DB.WithContext(ctx).Omit("raw_json").Where("bing_date = ?", date).Take(&im).Error
 	return im, result(err)
 }
 
 // SaveMetadata 按业务日期执行 Upsert。更新字段使用白名单，避免采集时覆盖本地下载信息、点赞数和下载次数。
 func (s Store) SaveMetadata(ctx context.Context, im *model.Image) error {
-	cols := []string{"full_start_date", "title", "copyright", "copyright_link", "url_base", "uhd_url", "raw_json", "crawled_at", "updated_at"}
-	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "bing_date"}}, DoUpdates: clause.AssignmentColumns(cols)}).Create(im).Error
+	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "bing_date"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"full_start_date", "title", "copyright", "copyright_link",
+			"url_base", "uhd_url", "raw_json", "crawled_at", "updated_at",
+		}),
+	}).Create(im).Error
 }
 
 func (s Store) SaveFile(ctx context.Context, im *model.Image) error {
-	return s.DB.WithContext(ctx).Model(im).Select("RemoteURL", "LocalPath", "FileName", "MimeType", "FileSize", "Width", "Height", "SHA256", "ResolutionTag", "DownloadStatus", "DownloadRetry").Updates(im).Error
+	return s.DB.WithContext(ctx).Model(im).Select(
+		"RemoteURL", "LocalPath", "FileName", "MimeType", "FileSize", "Width", "Height",
+		"SHA256", "ResolutionTag", "DownloadStatus", "DownloadRetry",
+	).Updates(im).Error
 }
 
 func (s Store) SaveRun(ctx context.Context, run *model.JobRunLog) error {
@@ -134,17 +161,23 @@ func (s Store) SaveRun(ctx context.Context, run *model.JobRunLog) error {
 
 // Cleanup 每批最多删除 5000 个主键，控制单次事务持有的行锁数量。每条查询均继承任务超时。
 func (s Store) Cleanup(ctx context.Context, cutoff time.Time) error {
+	const batchSize = 5000
+	now := time.Now()
+	db := s.DB.WithContext(ctx)
 	for _, target := range []struct {
 		table  any
 		where  string
 		before time.Time
 	}{
-		{&model.RequestLog{}, "created_at < ?", cutoff}, {&model.EmailCode{}, "expired_at < ?", time.Now()}, {&model.Session{}, "expires_at < ?", time.Now()}, {&model.JobRunLog{}, "created_at < ?", cutoff},
+		{&model.RequestLog{}, "created_at < ?", cutoff},
+		{&model.EmailCode{}, "expired_at < ?", now},
+		{&model.Session{}, "expires_at < ?", now},
+		{&model.JobRunLog{}, "created_at < ?", cutoff},
 	} {
 		for {
 			var ids []uint64
-			db := s.DB.WithContext(ctx)
-			if err := db.Model(target.table).Where(target.where, target.before).Limit(5000).Pluck("id", &ids).Error; err != nil {
+			err := db.Model(target.table).Where(target.where, target.before).Limit(batchSize).Pluck("id", &ids).Error
+			if err != nil {
 				return err
 			}
 			if len(ids) == 0 {
@@ -153,7 +186,7 @@ func (s Store) Cleanup(ctx context.Context, cutoff time.Time) error {
 			if err := db.Delete(target.table, ids).Error; err != nil {
 				return err
 			}
-			if len(ids) < 5000 {
+			if len(ids) < batchSize {
 				break
 			}
 		}

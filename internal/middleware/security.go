@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -120,7 +121,7 @@ func Auth(auth service.Auth, required bool) gin.HandlerFunc {
 				c.Next()
 				return
 			}
-			if required && err != pkg.Unauthorized {
+			if required && !errors.Is(err, pkg.Unauthorized) {
 				pkg.Reply(c, nil, err)
 				return
 			}

@@ -55,9 +55,10 @@ func (m *mail) Send(_ context.Context, _, code string, _ time.Duration) error {
 
 // 模拟 Redis 的 SET NX 和按值删除。通过 offline 标志注入读写故障。
 type cache struct {
-	mu      sync.Mutex
-	data    map[string]string
-	offline bool
+	weatherNotify func()
+	mu            sync.Mutex
+	data          map[string]string
+	offline       bool
 }
 
 var offline = errors.New("offline")
@@ -133,9 +134,17 @@ func setup(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { root.Close() })
 	store := repository.Store{DB: db}
-	f := &fixture{db: db, cache: &cache{data: map[string]string{}}, mail: &mail{}, content: &service.Content{Root: root, Zone: time.UTC, Store: store}}
+	f := &fixture{
+		db:      db,
+		cache:   &cache{data: map[string]string{}},
+		mail:    &mail{},
+		content: &service.Content{Root: root, Zone: time.UTC, Store: store},
+	}
 	t.Cleanup(f.content.Wait)
-	f.router, err = router.New(cfg, handler.API{Auth: service.Auth{Config: cfg.Auth, Store: store, Cache: f.cache, Mail: f.mail}, Content: f.content}, f)
+	f.router, err = router.New(cfg, handler.API{
+		Auth:    service.Auth{Config: cfg.Auth, Store: store, Cache: f.cache, Mail: f.mail},
+		Content: f.content,
+	}, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +173,13 @@ func (f *fixture) call(t *testing.T, method, path, body, token string, status in
 		Data      map[string]any
 		RequestID string `json:"request_id"`
 	}
-	if w.Code != status || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.RequestID == "" || response.RequestID != w.Header().Get("X-Request-Id") || status == 200 && response.Code != 0 || status != 200 && (response.Code/100 != status || response.Data != nil) {
-		t.Fatalf("%s %s: got %d %s", method, path, w.Code, w.Body)
+	if w.Code != status || json.Unmarshal(w.Body.Bytes(), &response) != nil ||
+		response.RequestID == "" || response.RequestID != w.Header().Get("X-Request-Id") ||
+		status == 200 && response.Code != 0 ||
+		status != 200 && (response.Code/100 != status || response.Data != nil) {
+		// 登录响应可能含完整令牌，天气查询串可能含地址，失败时只输出定位所需字段。
+		route, _, _ := strings.Cut(path, "?")
+		t.Fatalf("%s %s: expected HTTP %d, got %d (code %d)", method, route, status, w.Code, response.Code)
 	}
 	return response.Data
 }
@@ -185,7 +199,17 @@ func (f *fixture) login(t *testing.T) string {
 
 func (f *fixture) image(t *testing.T) {
 	t.Helper()
-	if err := f.db.Create(&model.Image{BingDate: "20261229", Title: "雪山", ResolutionTag: "UHD", DownloadStatus: 1, FileSize: 10, LocalPath: "photo.jpg", SHA256: "abcd", UHDURL: "https://www.bing.com/photo_UHD.jpg", RawJSON: "{}"}).Error; err != nil {
+	if err := f.db.Create(&model.Image{
+		BingDate:       "20261229",
+		Title:          "雪山",
+		ResolutionTag:  "UHD",
+		DownloadStatus: 1,
+		FileSize:       10,
+		LocalPath:      "photo.jpg",
+		SHA256:         "abcd",
+		UHDURL:         "https://www.bing.com/photo_UHD.jpg",
+		RawJSON:        "{}",
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 }

@@ -46,7 +46,12 @@ func clip(s string, n int) string {
 
 func secret(key string) bool {
 	key = strings.ToLower(key)
-	return key == "email" || key == "nickname" || key == "authorization" || strings.Contains(key, "token") || strings.Contains(key, "password") || strings.Contains(key, "secret") || strings.Contains(key, "code")
+	switch key {
+	case "address", "key", "amap_key", "email", "nickname", "authorization":
+		return true
+	}
+	return strings.Contains(key, "token") || strings.Contains(key, "password") ||
+		strings.Contains(key, "secret") || strings.Contains(key, "code")
 }
 
 func redact(v any) {
@@ -90,14 +95,31 @@ func query(q url.Values) string {
 	return clip(q.Encode(), 1024)
 }
 
-func request(c *gin.Context) model.RequestLog {
-	r := c.Request
-	ref, _ := url.Parse(r.Referer())
-	var referer string
-	if ref != nil {
-		referer = ref.Host + ref.Path
+// 请求开始和结束共用脱敏后的记录。提前限流或异常时，Recovery 也能独立生成记录。
+func request(c *gin.Context) *model.RequestLog {
+	if rec, ok := c.Get("request_log"); ok {
+		return rec.(*model.RequestLog)
 	}
-	return model.RequestLog{RequestID: c.GetString("request_id"), Method: clip(r.Method, 16), Path: clip(r.URL.Path, 512), RoutePattern: c.FullPath(), RawQuery: query(r.URL.Query()), ClientIP: c.ClientIP(), UserAgent: clip(r.UserAgent(), 512), Referer: clip(referer, 1024)}
+	r := c.Request
+	rec := &model.RequestLog{
+		RequestID:    c.GetString("request_id"),
+		Method:       clip(r.Method, 16),
+		Path:         clip(r.URL.Path, 512),
+		RoutePattern: c.FullPath(),
+		ClientIP:     c.ClientIP(),
+		UserAgent:    clip(r.UserAgent(), 512),
+	}
+	// 无效的天气查询也可能包含用户地址，整段省略，避免拼错参数名时泄露。
+	if r.URL.RawQuery != "" && rec.RoutePattern != "/api/v1/weather/ws" {
+		rec.RawQuery = query(r.URL.Query())
+	}
+	if raw := r.Referer(); raw != "" {
+		if ref, err := url.Parse(raw); err == nil {
+			rec.Referer = clip(ref.Host+ref.Path, 1024)
+		}
+	}
+	c.Set("request_log", rec)
+	return rec
 }
 
 // RequestLog 在请求大小受限后读取 JSON，并恢复 Body 供后续 Handler 再次读取。
@@ -105,6 +127,7 @@ func request(c *gin.Context) model.RequestLog {
 func RequestLog(cfg config.RequestLog) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		r := c.Request
+		req := request(c)
 		if r.Body != nil && r.ContentLength != 0 {
 			if c.ContentType() == "application/json" {
 				b, err := io.ReadAll(r.Body)
@@ -113,16 +136,18 @@ func RequestLog(cfg config.RequestLog) gin.HandlerFunc {
 					return
 				}
 				r.Body = io.NopCloser(bytes.NewReader(b))
-				c.Set("request_body", summary(b, cfg.MaxBodyLength))
+				req.RequestBody = summary(b, cfg.MaxBodyLength)
 			} else {
-				c.Set("request_body", fmt.Sprintf("%.128s (%d bytes)", c.ContentType(), r.ContentLength))
+				req.RequestBody = fmt.Sprintf("%.128s (%d bytes)", c.ContentType(), r.ContentLength)
 			}
 		}
-		if cfg.RecordResponseBody && !strings.HasSuffix(c.FullPath(), "/download") {
+		if cfg.Enabled && cfg.RecordResponseBody && !strings.HasSuffix(req.RoutePattern, "/download") &&
+			req.RoutePattern != "/api/v1/weather/ws" {
 			c.Writer = &capture{ResponseWriter: c.Writer, limit: cfg.MaxBodyLength}
 		}
-		req := request(c)
-		pkg.Log(r.Context()).Info("request started", "method", req.Method, "path", req.Path, "query", req.RawQuery, "ip", req.ClientIP, "ua", req.UserAgent, "body", c.GetString("request_body"))
+		pkg.Log(r.Context()).Info("request started",
+			"method", req.Method, "path", req.Path, "query", req.RawQuery,
+			"ip", req.ClientIP, "ua", req.UserAgent, "body", req.RequestBody)
 		c.Next()
 	}
 }
@@ -136,9 +161,9 @@ func Recovery(cfg config.Config, sink Sink) gin.HandlerFunc {
 			log := pkg.Log(c.Request.Context())
 			rec := request(c)
 			rec.CreatedAt = start
-			rec.RequestBody = c.GetString("request_body")
 			if failure != nil {
-				log.Error("panic", "type", fmt.Sprintf("%T", failure), "stack", string(debug.Stack()), "path", rec.Path, "query", rec.RawQuery, "body", rec.RequestBody)
+				log.Error("panic", "type", fmt.Sprintf("%T", failure), "stack", string(debug.Stack()),
+					"path", rec.Path, "query", rec.RawQuery, "body", rec.RequestBody)
 				// 流式下载已写出响应头时不能再追加 JSON，否则会污染二进制文件。此时仅在日志中标记异常。
 				if !c.Writer.Written() {
 					pkg.Reply(c, nil, pkg.Internal)
@@ -158,9 +183,11 @@ func Recovery(cfg config.Config, sink Sink) gin.HandlerFunc {
 			if elapsed >= cfg.Log.SlowRequestThreshold || rec.StatusCode >= 500 {
 				level = slog.LevelWarn
 			}
-			log.Log(c.Request.Context(), level, "request finished", "path", rec.Path, "status", rec.StatusCode, "latency_ms", rec.LatencyMS, "response_size", rec.ResponseSize, "uid", rec.UserID, "error", rec.ErrorMsg)
+			log.Log(c.Request.Context(), level, "request finished",
+				"path", rec.Path, "status", rec.StatusCode, "latency_ms", rec.LatencyMS,
+				"response_size", rec.ResponseSize, "uid", rec.UserID, "error", rec.ErrorMsg)
 			if cfg.RequestLog.Enabled && sink != nil {
-				sink.Push(rec)
+				sink.Push(*rec)
 			}
 		}()
 		c.Next()

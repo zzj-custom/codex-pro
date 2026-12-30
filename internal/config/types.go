@@ -13,6 +13,7 @@ type Config struct {
 	SMTP       SMTP       `toml:"smtp"`
 	Storage    Storage    `toml:"storage"`
 	Crawler    Crawler    `toml:"crawler"`
+	Weather    Weather    `toml:"weather"`
 	Cron       Cron       `toml:"cron"`
 }
 
@@ -128,6 +129,12 @@ type Bing struct {
 
 type Iciba struct {
 	APIURL string `toml:"api_url"`
+}
+
+type Weather struct {
+	AmapKey         string        `toml:"amap_key"`
+	Timeout         time.Duration `toml:"timeout"`
+	RequestsPerHour int           `toml:"requests_per_hour"`
 }
 
 type Cron struct {

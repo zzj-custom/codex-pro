@@ -11,6 +11,15 @@ import (
 	"codex-pro/internal/model"
 )
 
+func TestQueueDisabled(t *testing.T) {
+	q := Store{}.NewQueue(config.RequestLog{QueueSize: 10, WorkerCount: 2})
+	q.Push(model.RequestLog{})
+	q.Close()
+	if q.input != nil || q.dropped.Load() != 0 {
+		t.Fatal("disabled queue allocated or counted logs")
+	}
+}
+
 func TestQueueDrainAndCleanup(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -24,7 +33,13 @@ func TestQueueDrainAndCleanup(t *testing.T) {
 	}
 	store := Store{DB: db}
 	// 设置较长的刷新周期，确保最后一个不足批次的请求依赖 Close 才能入库。
-	q := store.NewQueue(config.RequestLog{QueueSize: 10, BatchSize: 2, WorkerCount: 2, FlushInterval: time.Hour})
+	q := store.NewQueue(config.RequestLog{
+		Enabled:       true,
+		QueueSize:     10,
+		BatchSize:     2,
+		WorkerCount:   2,
+		FlushInterval: time.Hour,
+	})
 	for i := range 5 {
 		q.Push(model.RequestLog{StatusCode: 200 + i})
 	}

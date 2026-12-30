@@ -52,10 +52,21 @@ func (r Redis) Reserve(ctx context.Context, k, v string, ttl time.Duration) (boo
 
 // Remove 以原子比较删除保护后来写入的验证码及已被其他实例重新获得的锁。
 func (r Redis) Remove(ctx context.Context, k, v string) error {
-	return r.Client.Eval(ctx, `if redis.call("get",KEYS[1])==ARGV[1] then return redis.call("del",KEYS[1]) end return 0`, []string{r.Prefix + k}, v).Err()
+	const script = `
+		if redis.call("get", KEYS[1]) == ARGV[1] then
+			return redis.call("del", KEYS[1])
+		end
+		return 0`
+	return r.Client.Eval(ctx, script, []string{r.Prefix + k}, v).Err()
 }
 
 // Increment 使用单条 Lua 脚本完成自增和首次设置 TTL，避免两次 Redis 调用之间中断导致键永久存在。
 func (r Redis) Increment(ctx context.Context, k string, ttl time.Duration) error {
-	return r.Client.Eval(ctx, `local n=redis.call("incr",KEYS[1]); if n==1 then redis.call("pexpire",KEYS[1],ARGV[1]) end return n`, []string{r.Prefix + k}, ttl.Milliseconds()).Err()
+	const script = `
+		local n = redis.call("incr", KEYS[1])
+		if n == 1 then
+			redis.call("pexpire", KEYS[1], ARGV[1])
+		end
+		return n`
+	return r.Client.Eval(ctx, script, []string{r.Prefix + k}, ttl.Milliseconds()).Err()
 }

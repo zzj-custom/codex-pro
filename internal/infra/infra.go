@@ -29,13 +29,21 @@ func Logger(c config.Config) (io.Closer, error) {
 	if err := level.UnmarshalText([]byte(cfg.Level)); err != nil {
 		return nil, err
 	}
-	file := &lumberjack.Logger{Filename: cfg.FilePath, MaxSize: cfg.MaxSizeMB, MaxAge: cfg.MaxAgeDays, MaxBackups: cfg.MaxBackups, Compress: cfg.Compress}
+	file := &lumberjack.Logger{
+		Filename:   cfg.FilePath,
+		MaxSize:    cfg.MaxSizeMB,
+		MaxAge:     cfg.MaxAgeDays,
+		MaxBackups: cfg.MaxBackups,
+		Compress:   cfg.Compress,
+	}
 	var writer io.Writer = file
 	if cfg.Stdout {
 		writer = io.MultiWriter(os.Stdout, file)
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: level})).With("service", c.App.Name, "env", c.App.Env, "version", "1.0", "pid", os.Getpid()))
-	slog.Info("configuration loaded", "port", c.Server.Port, "timezone", c.App.Timezone, "database", c.MySQL.Database, "secrets", "******")
+	handler := slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: level})
+	slog.SetDefault(slog.New(handler).With("service", c.App.Name, "env", c.App.Env, "version", "1.0", "pid", os.Getpid()))
+	slog.Info("configuration loaded", "port", c.Server.Port, "timezone", c.App.Timezone,
+		"database", c.MySQL.Database, "secrets", "******")
 	if c.SMTP.Username == "" || c.SMTP.Password == "" {
 		slog.Warn("SMTP credentials missing, email delivery unavailable")
 	}
@@ -73,8 +81,9 @@ func Database(c config.MySQL, loc *time.Location) (*gorm.DB, error) {
 	d.Timeout, d.ReadTimeout, d.WriteTimeout = 5*time.Second, 15*time.Second, 10*time.Second
 	d.Params = map[string]string{"charset": "utf8mb4"}
 	db, err := gorm.Open(mysql.Open(d.FormatDSN()), &gorm.Config{
-		TranslateError: true, NamingStrategy: schema.NamingStrategy{TablePrefix: c.TablePrefix, SingularTable: true},
-		Logger: sqlLogger{logger.Discard, c.SlowQueryThreshold},
+		TranslateError: true,
+		NamingStrategy: schema.NamingStrategy{TablePrefix: c.TablePrefix, SingularTable: true},
+		Logger:         sqlLogger{logger.Discard, c.SlowQueryThreshold},
 	})
 	if err != nil {
 		return nil, err
@@ -98,7 +107,17 @@ func Database(c config.MySQL, loc *time.Location) (*gorm.DB, error) {
 
 // Redis 在启动时探测连接。认证可由 MySQL 接管，启用分布式锁的任务则在取锁失败时停止本次执行。
 func Redis(c config.Redis) *redis.Client {
-	r := redis.NewClient(&redis.Options{Addr: c.Addr, Password: c.Password, DB: c.DB, DialTimeout: c.DialTimeout, ReadTimeout: c.ReadTimeout, WriteTimeout: c.WriteTimeout, PoolSize: c.PoolSize, MaxRetries: -1, ContextTimeoutEnabled: true})
+	r := redis.NewClient(&redis.Options{
+		Addr:                  c.Addr,
+		Password:              c.Password,
+		DB:                    c.DB,
+		DialTimeout:           c.DialTimeout,
+		ReadTimeout:           c.ReadTimeout,
+		WriteTimeout:          c.WriteTimeout,
+		PoolSize:              c.PoolSize,
+		MaxRetries:            -1,
+		ContextTimeoutEnabled: true,
+	})
 	if err := r.Ping(context.Background()).Err(); err != nil {
 		slog.Warn("Redis offline, authentication will use MySQL")
 	} else {

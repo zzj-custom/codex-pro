@@ -26,7 +26,9 @@ func New(cfg config.Config, api handler.API, sink middleware.Sink) (*gin.Engine,
 		middleware.Limits(cfg.Server),
 		middleware.RequestLog(cfg.RequestLog),
 	)
-	r.NoRoute(func(c *gin.Context) { pkg.Reply(c, nil, pkg.Missing) })
+	r.NoRoute(func(c *gin.Context) {
+		pkg.Reply(c, nil, pkg.Missing)
+	})
 	required, optional := middleware.Auth(api.Auth, true), middleware.Auth(api.Auth, false)
 	v1 := r.Group("/api/v1")
 	auth := v1.Group("/auth")
@@ -44,6 +46,7 @@ func New(cfg config.Config, api handler.API, sink middleware.Sink) (*gin.Engine,
 	images.PUT("/:id/like", required, api.SetLike)
 	images.DELETE("/:id/like", required, api.SetLike)
 	v1.GET("/daily-quotes", api.Quote)
+	v1.GET("/weather/ws", middleware.Hourly(max(1, cfg.Weather.RequestsPerHour)), api.Weather.Serve)
 	for _, route := range r.Routes() {
 		slog.Info("route", "method", route.Method, "path", route.Path)
 	}

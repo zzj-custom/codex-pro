@@ -22,6 +22,10 @@ type Queue struct {
 // NewQueue 为每个写入协程分配独立批次。达到条数或刷新间隔任一条件即写库，
 // 收到通道关闭信号后提交最后一个批次，防止低流量时少量日志长期滞留。
 func (s Store) NewQueue(c config.RequestLog) *Queue {
+	// 禁用落库时保留相同的关闭路径，不分配通道或启动后台协程。
+	if !c.Enabled {
+		return &Queue{}
+	}
 	q := &Queue{input: make(chan model.RequestLog, c.QueueSize)}
 	for range c.WorkerCount {
 		q.workers.Go(func() {
@@ -66,6 +70,9 @@ func (s Store) NewQueue(c config.RequestLog) *Queue {
 // Push 使用非阻塞投递。数据库持续变慢时优先保证 HTTP 可用性；用原子计数累计丢弃量，
 // 并用 CAS 限制告警频率，避免不同请求同时输出大量重复警告。
 func (q *Queue) Push(row model.RequestLog) {
+	if q.input == nil {
+		return
+	}
 	select {
 	case q.input <- row:
 	default:
@@ -78,4 +85,9 @@ func (q *Queue) Push(row model.RequestLog) {
 }
 
 // Close 只能在所有 HTTP 请求结束后调用，避免仍在运行的请求向已关闭的通道发送数据。
-func (q *Queue) Close() { close(q.input); q.workers.Wait() }
+func (q *Queue) Close() {
+	if q.input != nil {
+		close(q.input)
+		q.workers.Wait()
+	}
+}

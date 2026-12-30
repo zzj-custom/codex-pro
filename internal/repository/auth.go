@@ -30,7 +30,8 @@ func (s Store) Issue(ctx context.Context, code *model.EmailCode, interval time.D
 		if err == nil && time.Since(prev.CreatedAt) < interval {
 			return pkg.Limited
 		}
-		if err := loginCodes(tx, code.Email).Where("status = ?", model.Active).Update("status", model.Invalid).Error; err != nil {
+		if err := loginCodes(tx, code.Email).Where("status = ?", model.Active).
+			Update("status", model.Invalid).Error; err != nil {
 			return err
 		}
 		return tx.Create(code).Error
@@ -38,7 +39,9 @@ func (s Store) Issue(ctx context.Context, code *model.EmailCode, interval time.D
 }
 
 func (s Store) Invalidate(ctx context.Context, id uint64) error {
-	return s.DB.WithContext(ctx).Model(&model.EmailCode{}).Where("id = ? AND status = ?", id, model.Active).Update("status", model.Invalid).Error
+	return s.DB.WithContext(ctx).Model(&model.EmailCode{}).
+		Where("id = ? AND status = ?", id, model.Active).
+		Update("status", model.Invalid).Error
 }
 
 type Verification struct {
@@ -67,7 +70,8 @@ func (s Store) Verify(ctx context.Context, in LoginAttempt, session *model.Sessi
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var c model.EmailCode
 		err := loginCodes(tx, email).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("status = ? AND used_at IS NULL AND expired_at > ?", model.Active, time.Now()).Order("id DESC").Take(&c).Error
+			Where("status = ? AND used_at IS NULL AND expired_at > ?", model.Active, time.Now()).
+			Order("id DESC").Take(&c).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return pkg.InvalidCode
 		}
@@ -147,7 +151,8 @@ func (s Store) CheckSession(ctx context.Context, id string, uid uint64) error {
 	var count int64
 	err := s.DB.WithContext(ctx).Model(&model.Session{}).
 		Joins("JOIN codex_user u ON u.id = codex_session.user_id").
-		Where("jti = ? AND user_id = ? AND expires_at > ? AND u.status = 1 AND u.deleted_at IS NULL", id, uid, time.Now()).Count(&count).Error
+		Where("jti = ? AND user_id = ? AND expires_at > ? AND u.status = 1 AND u.deleted_at IS NULL", id, uid, time.Now()).
+		Count(&count).Error
 	if err != nil {
 		return err
 	}

@@ -33,8 +33,8 @@ func (fs Files) Valid(im model.Image) bool {
 	}
 	defer f.Close()
 	h := sha256.New()
-	// 比上限多读一个字节才能区分刚好达到上限与被截断。MultiWriter 同步写盘并计算摘要，避免把整张图片放入内存。
-	size, err := io.Copy(h, io.LimitReader(f, fs.MaxBytes+1))
+	// 多读一个字节即可识别被追加内容的文件，无需读到配置上限。
+	size, err := io.Copy(h, io.LimitReader(f, im.FileSize+1))
 	return err == nil && size == im.FileSize && hex.EncodeToString(h.Sum(nil)) == im.SHA256
 }
 
@@ -43,8 +43,13 @@ func (fs Files) Valid(im model.Image) bool {
 func (c Client) Download(ctx context.Context, fs Files, im *model.Image) error {
 	base := strings.TrimSuffix(im.UHDURL, "_UHD.jpg")
 	var err error
-	for _, candidate := range []struct{ link, tag string }{{im.UHDURL, "UHD"}, {base + "_1920x1080.jpg", "1920x1080"}, {base, "original"}} {
-		pkg.Log(ctx).Info("fetching image", "url", candidate.link)
+	log := pkg.Log(ctx).With("date", im.BingDate)
+	for _, candidate := range []struct{ link, tag string }{
+		{im.UHDURL, "UHD"},
+		{base + "_1920x1080.jpg", "1920x1080"},
+		{base, "original"},
+	} {
+		log.Info("fetching image", "resolution", candidate.tag)
 		err = c.get(ctx, candidate.link, func(resp *http.Response) error {
 			if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "image/") || resp.ContentLength > fs.MaxBytes {
 				return fmt.Errorf("%w: invalid image headers", pkg.Permanent)
@@ -54,14 +59,15 @@ func (c Client) Download(ctx context.Context, fs Files, im *model.Image) error {
 		if err == nil {
 			im.RemoteURL = candidate.link
 			im.DownloadStatus = 1
-			pkg.Log(ctx).Info("image saved", "file", im.LocalPath, "width", im.Width, "height", im.Height, "sha256", im.SHA256, "bytes", im.FileSize)
+			log.Info("image saved", "file", im.LocalPath, "width", im.Width, "height", im.Height,
+				"sha256", im.SHA256, "bytes", im.FileSize)
 			return nil
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		im.DownloadRetry++
-		pkg.Log(ctx).Warn("image source failed", "resolution", candidate.tag, "error", err)
+		log.Warn("image source failed", "resolution", candidate.tag, "error", err)
 	}
 	im.DownloadStatus = 2
 	return err
@@ -85,6 +91,7 @@ func (fs Files) save(body io.Reader, im *model.Image, tag string) error {
 	}
 	defer fs.Root.Remove(tmp)
 	defer f.Close()
+	// 流式写盘并计算摘要。多读一个字节才能区分刚好达到上限与超限。
 	h := sha256.New()
 	size, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, fs.MaxBytes+1))
 	if err != nil {

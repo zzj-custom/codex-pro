@@ -158,5 +158,9 @@ func (JobRunLog) TableName() string { return "codex_job_run_log" }
 
 // Migrate 集中声明所有受管理的表。生产环境关闭自动迁移时应在发布前单独执行对应变更。
 func Migrate(db *gorm.DB) error {
-	return db.AutoMigrate(&User{}, &EmailCode{}, &Session{}, &Image{}, &ImageLike{}, &DailyQuote{}, &RequestLog{}, &JobRunLog{})
+	return db.AutoMigrate(
+		&User{}, &EmailCode{}, &Session{},
+		&Image{}, &ImageLike{}, &DailyQuote{}, &Weather{},
+		&RequestLog{}, &JobRunLog{},
+	)
 }

@@ -12,12 +12,14 @@ func TestEmailCodes(t *testing.T) {
 	f := setup(t)
 	f.call(t, "POST", "/auth/email-codes", `{"email":"bad"}`, "", 400)
 	data := f.call(t, "POST", "/auth/email-codes", address, "", 200)
-	if data["expires_in"] != float64(300) || data["resend_after"] != float64(60) || len(data) != 2 || len(f.mail.code) != 6 {
+	if data["expires_in"] != float64(300) || data["resend_after"] != float64(60) ||
+		len(data) != 2 || len(f.mail.code) != 6 {
 		t.Fatal(data)
 	}
 	f.call(t, "POST", "/auth/email-codes", address, "", 429)
 	var c model.EmailCode
-	if f.db.First(&c).Error != nil || c.Email != "user@example.com" || len(c.Code) != 64 || f.cache.data["vc:login:"+c.Email] == "" {
+	if f.db.First(&c).Error != nil || c.Email != "user@example.com" ||
+		len(c.Code) != 64 || f.cache.data["vc:login:"+c.Email] == "" {
 		t.Fatal("invalid dual storage")
 	}
 }
@@ -43,7 +45,8 @@ func TestLoginFallbackAndReturningUser(t *testing.T) {
 		}
 		data := f.call(t, "POST", "/auth/login", credentials(f.mail.code), "", 200)
 		user := data["user"].(map[string]any)
-		if data["is_new_user"] != first || user["nickname"] != "user" || user["id"] != float64(1) || data["token_type"] != "Bearer" {
+		if data["is_new_user"] != first || user["nickname"] != "user" ||
+			user["id"] != float64(1) || data["token_type"] != "Bearer" {
 			t.Fatal("unexpected account")
 		}
 		f.call(t, "POST", "/auth/login", credentials(f.mail.code), "", 400)

@@ -12,7 +12,9 @@ func TestExpiredCode(t *testing.T) {
 	f := setup(t)
 	f.call(t, "POST", "/auth/email-codes", address, "", 200)
 	// 保留 Redis 中的正确摘要，确保已过期的数据库记录不能被缓存重新激活。
-	if err := f.db.Model(&model.EmailCode{}).Where("status = ?", model.Active).Update("expired_at", time.Now().Add(-time.Minute)).Error; err != nil {
+	err := f.db.Model(&model.EmailCode{}).Where("status = ?", model.Active).
+		Update("expired_at", time.Now().Add(-time.Minute)).Error
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.call(t, "POST", "/auth/login", credentials(f.mail.code), "", 400)
