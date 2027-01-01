@@ -1,129 +1,77 @@
-# 每日图片、每日一言与天气服务
+# codex-pro · 前端接口服务
 
-Go 1.27、Gin、GORM、MySQL 8.4 和 Redis 7。提供必应壁纸采集、金山词霸每日一言、高德天气推送、邮箱验证码登录和图片点赞。接口契约见 [需求文档第 8 节](后端服务需求文档.md)。
+**独立部署 · DDD · 2026-12-31 · Go 1.27。** 前端继续使用 `/api/v1`。本项目负责 HTTP、WebSocket 和 gRPC 客户端，所有业务数据经内网 gRPC 取得。数据服务 [codex-base](../codex-base/README.md) 负责采集、邮件、认证、数据存取与 gRPC 服务。
 
-## Docker 部署
+![两个项目的系统架构](docs/系统架构图.svg)
 
-在安装了 Docker Compose、Make 和 OpenSSL 的机器上进入项目根目录。执行 `make init-env` 生成只允许当前用户读写的 `.env`。已有文件不会被覆盖。文件包含随机生成的数据库密码、Redis 密码和 JWT 密钥。请妥善保管，数据库卷首次初始化后需继续使用原密码。
+| 阅读目标 | 入口 |
+| --- | --- |
+| 了解十三个入口、服务边界和验收指标 | [后端服务需求文档](后端服务需求文档.md) |
+| 确定调用链、超时、并发、部署和关停顺序 | [方案设计](docs/方案设计.md) · [项目流程图](docs/项目流程图.svg) |
+| 对接十二个 HTTP 接口和一个 WebSocket | [前端开发接口文档](docs/前端开发接口文档.md) |
+| 新闻摘要与详情 | [新闻查询接口](docs/新闻查询接口.md) · [base 采集与 Kafka](../codex-base/docs/极速新闻采集与Kafka方案.md) · [新闻流程图](../codex-base/docs/新闻采集与消费流程图.svg) |
+| 检查跨项目兼容性与上线顺序 | [迁移与联调验收](docs/迁移与联调验收.md) |
+| 核对内部报文、错误和流协议 | [base 的 gRPC 开发接口文档](../codex-base/docs/gRPC开发接口文档.md) |
 
-在 `.env` 填写 `APP_SMTP_USERNAME` 和 `APP_SMTP_PASSWORD`，分别为发件邮箱和 SMTP 授权码。默认使用 QQ 邮箱的 465 端口。其他服务商可设置 `APP_SMTP_HOST`、`APP_SMTP_PORT` 和 `APP_SMTP_USE_SSL`。587 端口通常需要设置 `APP_SMTP_USE_SSL=false` 以使用 STARTTLS。未配置发件凭据时，发码返回 502 并作废对应验证码，公开查询仍可用。
+## 项目边界
 
-```sh
-make init-env
-docker compose config --quiet
-make deploy
-docker compose ps
-docker compose logs --tail=80 app
-```
+入口在 `cmd/server`。`internal/router` 集中注册 13 个入口，`handler` 和 `middleware` 处理 HTTP、WebSocket 与访问控制。`domain` 维护输入、下载长度和订阅去重规则。`application` 维护 gRPC 调用端口、流和队列的生命周期。`rpc` 实现拨号、元数据、超时及错误适配。网关不持有数据库连接、JWT 签名密钥、Kafka 凭据、上游密钥或图片目录。
 
-`make deploy` 会创建缺失的本地密钥，执行 `docker compose up -d --build --wait` 并等待健康检查。默认对宿主机开放端口 8080，可用 `APP_PORT` 修改宿主机端口。MySQL 和 Redis 仅通过 Compose 内部网络访问。服务的健康检查请求图片列表，空列表也代表 HTTP 和数据库可用。生产环境请在反向代理上配置 HTTPS、可信代理地址和允许跨域的来源。
+从 [P01 发码](后端服务需求文档.md#p01) 到 [P13 新闻详情](后端服务需求文档.md#p13) 每项均有业务流程图。下载结束与计数见 [P06](后端服务需求文档.md#p06)，天气重连见 [P10](后端服务需求文档.md#p10)。
 
-### Docker 构建时下载 Go 依赖超时
+## 独立构建
 
-默认构建先访问 `https://goproxy.cn`，发生 TLS 超时等错误时切换到 `https://proxy.golang.org`。如需改用其他可信代理，可在项目 `.env` 中设置 `GOPROXY`，或临时执行 `GOPROXY='https://proxy.golang.org|https://goproxy.cn' make deploy`。竖线需要用引号保护。代理配置只用于构建，保留 TLS 和 Go 模块校验。
-
-如果 Docker 容器无法访问 Go 代理，但宿主机装有 Go 1.27，可改用 `make deploy-local`。该命令复用宿主机的 Go 模块缓存，编译 Linux 程序，再将程序复制到同一个运行环境中。支持本机与 Docker 目标架构一致的 amd64 和 arm64。缓存完整时可用 `GOPROXY=off make deploy-local` 禁止 Go 联网。Docker 仍需能取得基础镜像和 Alpine 运行依赖。
-
-### 数据持久化
-
-| 数据 | Compose 卷 | 容器路径 |
-| --- | --- | --- |
-| MySQL | db | `/var/lib/mysql` |
-| Redis | cache | `/data` |
-| 壁纸 | images | `/app/storage/images/bing/YYYY/MM` |
-| 滚动日志 | logs | `/app/logs` |
-
-MySQL 镜像在新卷上创建 `app` 库和 `codex` 用户，应用默认自动迁移 9 张表。除需求列出的 8 张表外，`codex_session` 记录会话有效期，使 Redis 不可用期间的登出也能生效。接口采用固定 HS256 的 JWT，验证码用 HMAC-SHA256 摘要存储。轮换 `APP_JWT_SECRET` 会使在用令牌和未使用的验证码失效。
-
-## 配置与调度
-
-应用先读 [基础配置](configs/config.toml)，再合并 `-config` 指向的同目录配置，最后读取进程环境变量。开发和生产配置仅记录差异。环境变量命名以 `APP_` 开头，例如 `APP_CRAWLER_HTTP_TIMEOUT=10s`、`APP_SERVER_ALLOWED_ORIGINS=https://example.com`。JWT 密钥使用 `APP_JWT_SECRET`。Compose 仅注入编排文件中声明的环境变量，其余设置可以直接修改挂载的 TOML。
-
-- 默认使用上海时区，零点分别采集图片和一言。启动时检查当天数据，缺失则补抓。词霸凌晨未更新时，在 00:10、00:30 检查并重试。
-- 图片优先 UHD，然后尝试 1920×1080 和原始地址。每次下载校验 JPEG、文件大小、尺寸和 SHA-256。已保存且哈希一致的图片不会重复下载。
-- 任务锁按日期和任务名称隔离。开启锁时，Redis 失联会阻止本轮任务执行。恢复后可用 `make reload` 触发启动补抓。登录验证仍可使用 MySQL。
-- 每天 00:30 分批清理过期验证码、会话及超出保留时间的请求和任务日志。默认日志保留 30 天。
-
-## 高德天气推送
-
-在高德开放平台申请支持[天气查询](https://lbs.amap.com/api/webservice/guide/api/weatherinfo)和[地理编码](https://lbs.amap.com/api/webservice/guide/api/georegeo)的 Web 服务 Key。Compose 用户在本地 `.env` 添加 `APP_WEATHER_AMAP_KEY` 后执行 `make deploy`。本地直接运行时导出同名环境变量。未配置时跳过天气任务，订阅返回 HTTP 503。关闭自动迁移的环境先执行[需求文档第 5.3 节](后端服务需求文档.md)中的天气建表 SQL。
-
-**同一套 Redis 前缀下，所有连接共享一个地区。** 新连接可用 `address` 传地区名称或六位行政区编码，省略或留空会选中北京市。选中其他地区后，已连接的客户端也会收到新地区的天气。断开不会切回原地区。不要把详细住址放入 URL，反向代理的访问日志也应屏蔽查询串。
-
-[天气页面示例](examples/weather.html) 可直接用浏览器打开预览布局，此时使用标明的示例数据。要查看实际推送，请将页面交给与 API 同源的静态站点托管，Go 服务不提供静态页面。页面通过 HTTP(S) 加载时只显示 WebSocket 数据。
-
-同源网页可在浏览器控制台运行以下示例。连接成功即收到首条消息，之后无需轮询。切换地区时先关闭旧连接，再用新地址重连。
-
-```js
-function subscribeWeather(address = '') {
-  const url = new URL('/api/v1/weather/ws', location.href)
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  if (address) url.searchParams.set('address', address)
-  const socket = new WebSocket(url)
-  socket.onmessage = ({ data }) => {
-    const result = JSON.parse(data)
-    if (result.code) return console.error(result.message)
-    const w = result.data
-    console.log(w.region, w.temperature + '°', w.condition, '最高', w.temp_max, '最低', w.temp_min, w.daily)
-  }
-  return socket
-}
-const weather = subscribeWeather('上海市')
-// 离开页面时调用 weather.close()
-```
-
-- 本地默认入口为 `ws://localhost:8080/api/v1/weather/ws`。生产使用 WSS，代理须转发 HTTP/1.1 的 Upgrade 和 Connection 头，空闲超时建议至少 60 秒。跨域网页在 `server.allowed_origins` 配置可信来源。重载会断开连接，前端应在断线后退避重连。
-- 默认每个 IP 每小时最多握手 120 次。启动补抓和每小时第 0、10、20、30、40、50 分钟只采集当前地区。每轮调用实况与预报各一次，持续采集一天约 288 次天气调用，地址解析、切换和重试另计。
-- 采集成功后，后端在写入最新天气时同时向 `codex:weather:updated` 发布通知。各工作进程收到通知立即回读 Redis，通过 WebSocket 主动更新页面。Redis 订阅恢复时同步最新值。使用 Redis ACL 时需允许对应频道的发布和订阅。
-- MySQL 的 `codex_weather` 保留每个地区每个十分钟窗口的一条历史记录。Redis 的 `codex:weather:current` 只保存当前地区最新一条，切换时整体覆盖。排查新鲜度请同时查看 `report_time` 和 `crawled_at`。任务失败可查 `codex_job_run_log` 中 `name='weather'` 的记录。
-
-## 接口验证
-
-```sh
-base=http://localhost:8080/api/v1
-curl -i "$base/images?page=1&page_size=20"
-curl -i "$base/daily-quotes?fallback_latest=true"
-curl -i "$base/images/1"
-curl -fL "$base/images/1/download" -o bing.jpg
-```
-
-将示例中的 `1` 替换为列表实际返回的图片 ID。采集在后台执行，首次启动时列表可能暂时为空。使用 `only_downloaded=false` 可查看待处理和失败记录。本地文件缺失时下载接口返回 302 跳转到 UHD 地址。正常下载支持 Range、ETag 和 If-Modified-Since。
-
-| 方法与路径 | 访问要求 | 测试 |
-| --- | --- | --- |
-| POST `/auth/email-codes` | 公开，JSON 包含 email | TestEmailCodes |
-| POST `/auth/login` | 公开，JSON 包含 email 和六位字符串 code | TestLoginFallbackAndReturningUser |
-| POST `/auth/logout` | Bearer | TestLogout |
-| GET `/images` | 可选 Bearer | TestImages |
-| GET `/images/{id}` | 可选 Bearer | TestImageDetail |
-| GET `/images/{id}/download` | 默认公开，可配置 | TestDownload |
-| PUT `/images/{id}/like` | Bearer | TestPutLike |
-| DELETE `/images/{id}/like` | Bearer | TestDeleteLike |
-| GET `/daily-quotes` | 公开 | TestDailyQuotes |
-| WebSocket `/weather/ws` | 公开，按 IP 限制握手频率 | TestWeatherWebSocket、TestWeatherWebSocketValidation |
-
-登录返回 `data.access_token`，受保护的接口使用 `Authorization: Bearer <access_token>`。同一邮箱默认每 60 秒允许发一次，验证码 5 分钟过期，连续输错 5 次锁定。请求的 `X-Request-Id` 与 JSON 响应及请求日志中的 `request_id` 一致。
-
-## 重载、停止和诊断
-
-- `make reload` 发送 SIGHUP。父进程将现有监听描述符传给新工作进程，收到就绪信号后让旧进程排空。新进程启动失败时保留旧进程。SIGUSR2 同样支持重载。
-- 修改挂载的 TOML 后可重载。变更监听地址、镜像或容器环境变量时重新执行 `make deploy`。单实例重建容器会中断服务。
-- `docker compose stop` 发送 SIGTERM 并保留数据。默认应用排空预算 30 秒，Compose 宽限 45 秒。调大前者时请同步调整后者。
-- 诊断采集和请求日志可执行以下只读查询。HTTP 请求日志默认每 3 秒或每满 200 条批量入库。
-
-```sh
-docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucodex app -e "SELECT name,status,started_at,error_msg FROM codex_job_run_log ORDER BY id DESC LIMIT 10"'
-docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucodex app -e "SELECT request_id,path,status_code,latency_ms FROM codex_request_log ORDER BY id DESC LIMIT 10"'
-```
-
-## 本地开发
+在本仓库根目录使用 Go 1.27。跨项目文档链接按同级目录编写，编译、镜像和启动均不读取另一份源码。`api/base.proto` 由 base 维护，两端各保存同一版本的契约及生成代码。普通构建无需 protoc。修改契约时先保证字段号、类型和旧客户端兼容，同步两份 proto，在各仓库安装 protoc 与 Go 插件后执行 `make proto`，先发布兼容服务端再升级客户端。
 
 ```sh
 make lint
 make test
 make build
+make init-env
+docker compose config --quiet
+make containers
 ```
 
-测试需要 Go 1.27 和支持 CGO 的 C 编译器，使用内存 SQLite、模拟缓存、邮件和 HTTP 传输层。生产二进制关闭 CGO。直接执行 `make run` 前需提供本地 MySQL、Redis，并将密钥导出为进程环境变量。应用不会自行读取 Compose 的 `.env` 文件。
+| 命令 | 效果 |
+| --- | --- |
+| `make build` | 本机程序 `build/codex-pro`，从仓库根运行以读取 configs |
+| `make package` | 静态 Linux 程序 `build/linux/server` 与系统信任库 `build/linux/ca.crt`，由宿主机编译，跨架构可传 `ARCH=amd64` 并选用对应 Docker 平台 |
+| `make init-env` | 仅在缺失时创建本服务的 .env 和 certs 目录，既有配置保留 |
+| `make containers` | 打包后只构建本项目镜像，构建上下文排除测试、开发配置和私钥 |
+| `make deploy` | 构建并单独启动本服务，执行前完成下方配置并确认端口可用 |
 
-如果当前工作区使用独立 Git 目录 `.git-local`，可用 `git --git-dir=.git-local status` 检查。在允许写入 `.git` 的环境执行一次 `make git-init`，即可恢复标准 Git 目录布局。
+`build/` 可重新生成。运行日志按 slog 默认等级记录。INFO 及以上以 JSON 行追加到 `build/logs/codex-pro.log`，WARN 和 ERROR 同时写入标准错误流，DEBUG 默认关闭。父子进程和换代共享本服务日志，按 pid、request_id、source 和时间定位。Compose 仅挂载本项目的日志子目录，部署时保证可写，按磁盘容量在宿主机安排轮转。测试、夹具、编译产物、私有配置及密钥均排除在 Git 之外。`make test` 使用竞态检测，需要本机 C 工具链。仅克隆公开源码不会得到本地测试用例。
+
+## 配置与运行
+
+配置按 `configs/config.toml`、环境差异文件、仅开发环境的 `configs/config.local.toml` 和进程环境变量覆盖。直接运行默认 `APP_ENV=dev`，只允许回环明文。`.env` 由 Compose 读取，本机二进制需显式注入环境变量。生产使用 `APP_ENV=prod` 与双向 TLS。只将受信 CA 的公钥证书 `certs/ca.crt`、本服务的 `certs/codex-pro.crt` 和 `certs/codex-pro.key` 放入只读挂载目录。私钥限制为 0600，签发私钥留在外部。服务端证书 DNS SAN 为 `codex-base`，客户端证书 DNS SAN 为 `codex-pro`，分别具备对应服务端和客户端用途。
+
+| 环境项 | 约定 |
+| --- | --- |
+| `APP_GRPC_ADDRESS` | gRPC 业务目标地址，启动时无需可达，例如 `base.internal.example:9090`。本地开发默认 `127.0.0.1:9090`，Compose 示例指向宿主机网关 |
+| `PRO_BIND_IP`、`PRO_HTTP_PORT` | 宿主机默认 `127.0.0.1:8080`，容器监听 8080。前置代理终止 HTTPS 并转发 WebSocket 升级头 |
+| `APP_ALLOWED_ORIGINS` | 逗号分隔的完整可信 Origin，带 Origin 的请求必须命中。可信代理网段写入生产 TOML 的 `server.trusted_proxies` |
+| `APP_DOWNLOAD_REQUIRES_LOGIN` | 默认 false，任一端要求鉴权时须传 Bearer |
+
+网关只使用三个配置段。`[server]` 管理 HTTP 监听、读写、限流和排空。`[grpc]` 管理连接、退避、并发和各类回执超时。`[queue]` 管理下载计数与访问日志容量、刷新频率和排空时间。公共值见 [config.toml](configs/config.toml)，Compose 仅传递已设置的外部覆盖值。
+
+新闻摘要、分页详情和单篇详情均支持匿名查询。移除本机旧配置中的 `[news]` 和 `[request_log]` 段。所有业务请求继续异步记录脱敏审计，健康探针除外。
+
+**启动顺序任意。** 两份 Compose 各自运行。pro 只检查本地配置和传输凭据，启动、重载及探针均不连接 base。首次业务调用才建立 gRPC 连接。跨机部署时为 base 选择允许网关访问的私网地址。
+
+一元请求异步提交，HTTP 在原有时限内等待对应结果。下载和天气使用 gRPC 服务端流，计数与日志经本地有界队列异步提交。base 离线时需要业务结果的请求返回 503，连接恢复后新请求自动可用。断线期间未确认的计数和日志可能丢失，禁止自动重放写请求。
+
+Compose 每 30 秒在容器内执行一次 `/app/server health`。该命令按 `server.address` 的端口从回环地址请求 `GET /healthz`，总超时 4 秒。工作进程正常响应 200，关停中响应 503。探针只检查网关，不计入业务限流和访问日志。监听地址需包含回环接口，前置代理请勿对外转发此路径。
+
+```sh
+make deploy
+docker compose ps
+docker compose exec codex-pro /app/server health
+docker compose logs --tail=50 codex-pro
+```
+
+从本项目根目录执行 `./build/codex-pro`，或进入 `build/` 执行 `./codex-pro`。两种方式均从本项目根目录读取配置和证书。用本地测试夹具跨进程验证时，设置 `CODEX_TEST_BASE` 为 base 测试程序的绝对路径再执行 `make test`。没有此变量时跳过需要对端的用例，保留独立边界测试。需要验证双向 TLS 时，同时指定测试证书的绝对目录，服务端使用 CODEX_TEST_SERVER_CERTS，客户端使用 CODEX_TEST_CLIENT_CERTS。
+
+## 换代与回退
+
+`SIGHUP` 或 `SIGUSR2` 触发同端口换代，新进程就绪后才停止旧进程。`SIGTERM` 或 `SIGINT` 触发排空，父进程最多等待 80 秒，容器宽限 90 秒。配置或镜像变更用本项目的 Compose 重新创建实例。回退使用上一版兼容镜像和原配置，不删除外部数据。两端可单独停机。计划同时维护时，先排空网关可减少计数和日志丢失。

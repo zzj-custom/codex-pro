@@ -2,98 +2,152 @@ package handler
 
 import (
 	"context"
-	"errors"
-	"net/url"
-	"regexp"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/gin-gonic/gin"
 
-	"codex-pro/internal/crawler"
-	"codex-pro/internal/pkg"
-	"codex-pro/internal/service"
+	"pft.local/codex-pro/api"
+	"pft.local/codex-pro/internal/application"
+	"pft.local/codex-pro/internal/domain"
+	m "pft.local/codex-pro/internal/middleware"
+	"pft.local/codex-pro/internal/platform"
 )
 
-var numericAddress = regexp.MustCompile(`^[0-9]+$`)
-
-type WeatherStream struct {
-	Context context.Context
-	Feed    *service.WeatherFeed
-	Origins []string
+// Weather 在升级前检查地址与服务可用性，握手成功后才允许改变共享地区。
+func (h Handler) Weather(c *gin.Context) {
+	q, ok := query(c, "address")
+	raw := q.Get("address")
+	address := strings.TrimSpace(raw)
+	if !ok {
+		return
+	}
+	if !domain.Address(address) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		m.Fail(c, 40000, "address 最多 128 个字符，不能包含控制字符，数字地址须为六位行政区编码")
+		return
+	}
+	who := caller(c, false)
+	status := <-h.Client.GetWeatherStatus(c.Request.Context(), who, &application.Empty{})
+	if status.Code != 0 {
+		m.Fail(c, 50300, "握手前检查天气服务失败，"+status.Message)
+		return
+	}
+	if !status.Value.GetEnabled() {
+		m.Fail(c, 50300, "天气服务未启用，无法建立订阅")
+		return
+	}
+	if !strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+		c.Header("Upgrade", "websocket")
+		m.Fail(c, 42600, "需要 WebSocket 握手，请检查 Upgrade 请求头")
+		return
+	}
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		slog.Warn("WebSocket 升级握手失败", "request_id", who.ID, "cause", platform.Cause(err))
+		return
+	}
+	c.Set("upgraded", true)
+	defer conn.CloseNow()
+	session := subscription{conn: conn, who: who, client: h.Client}
+	session.run(c.Request.Context(), h.Shutdown, address)
 }
 
-func (s *WeatherStream) Serve(c *gin.Context) {
-	q, err := url.ParseQuery(c.Request.URL.RawQuery)
-	address := strings.TrimSpace(q.Get("address"))
-	if err != nil || len(q) > 1 || len(q) == 1 && len(q["address"]) != 1 ||
-		!utf8.ValidString(address) || utf8.RuneCountInString(address) > 128 ||
-		strings.IndexFunc(address, unicode.IsControl) >= 0 ||
-		numericAddress.MatchString(address) && !crawler.ValidAdcode(address) {
-		pkg.Reply(c, nil, pkg.BadInput)
+// subscription 持有单个升级连接的观察状态，地区由数据服务统一决定。
+type subscription struct {
+	conn   *websocket.Conn
+	who    application.Caller
+	client *application.Gateway
+	cursor domain.WeatherCursor
+}
+
+// run 为单个连接选择一次地区并发送首帧，关闭时等待观察协程退出。
+func (s *subscription) run(parent, shutdown context.Context, address string) {
+	life, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(shutdown, cancel)
+	defer stop()
+	ctx := s.conn.CloseRead(life)
+	first := <-s.client.SelectWeather(ctx, s.who, &api.SelectWeatherRequest{Address: &address})
+	if first.Code != 0 {
+		s.write(ctx, first.Code, nil, "首次选择天气地区失败，"+first.Message)
 		return
 	}
-	if s == nil || s.Feed == nil || s.Context.Err() != nil {
-		pkg.Reply(c, nil, pkg.WeatherUnavailable)
+	if !s.push(ctx, first.Value) {
 		return
 	}
-	// 完成握手和来源校验后才允许改变地区，普通 HTTP 请求不会触发采集。
-	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: s.Origins})
-	if err != nil {
-		return
+	updates := make(chan *api.Weather, 1)
+	done := make(chan struct{})
+	go func() { defer close(done); s.client.Follow(ctx, s.who, updates) }()
+	defer func() { cancel(); <-done }()
+	s.listen(ctx, updates)
+}
+
+// write 给每帧设置独立写入期限，慢连接不会长期占用观察资源。
+func (s *subscription) write(ctx context.Context, code int, data any, detail string) error {
+	call, end := context.WithTimeout(ctx, 5*time.Second)
+	defer end()
+	out := m.Body(s.who.ID, code, data)
+	if detail != "" {
+		out.Message = detail
 	}
-	defer conn.CloseNow()
-	// 升级后由工作进程控制生命周期。只接受控制帧，断开连接会取消正在进行的上游请求。
-	ctx := conn.CloseRead(s.Context)
-	id := c.GetString("request_id")
-	write := func(data any, problem *pkg.Problem) error {
-		send, stop := context.WithTimeout(ctx, 5*time.Second)
-		defer stop()
-		return wsjson.Write(send, conn, gin.H{"code": problem.Code, "message": problem.Message, "data": data, "request_id": id})
+	if code != 0 {
+		slog.Warn("天气订阅结束", "request_id", s.who.ID, "code", code, "reason", out.Message)
 	}
-	last, err := s.Feed.Weather.Select(ctx, address)
-	if err != nil {
-		var p *pkg.Problem
-		if !errors.As(err, &p) {
-			p = pkg.Internal
-		}
-		c.Set("error", p.Message)
-		if write(nil, p) == nil {
-			conn.Close(websocket.StatusNormalClosure, "")
-		}
-		return
+	err := wsjson.Write(call, s.conn, out)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("天气帧写入失败", "request_id", s.who.ID, "cause", platform.Cause(err))
 	}
-	updates, unsubscribe := s.Feed.Subscribe()
-	defer unsubscribe()
-	ok := &pkg.Problem{Message: "ok"}
-	if write(last, ok) != nil {
-		return
+	return err
+}
+
+// push 去掉重复快照并映射为公开数据，失败时通知调用方结束连接。
+func (s *subscription) push(ctx context.Context, v *api.Weather) bool {
+	if v == nil {
+		s.write(ctx, 50300, nil, "天气观察流中断，未能在重连期限内恢复")
+		return false
 	}
-	heartbeat := time.NewTicker(25 * time.Second)
-	defer heartbeat.Stop()
+	if !s.cursor.Changed(v.Adcode, v.CrawledAt.AsTime()) {
+		return true
+	}
+	data, ok := view(v)
+	if !ok {
+		s.write(ctx, 50200, nil, "天气快照校验失败，请检查时间与预报字段")
+		return false
+	}
+	return s.write(ctx, 0, data, "") == nil
+}
+
+// listen 串行发送天气更新和心跳，任一写入失败即停止订阅。
+func (s *subscription) listen(ctx context.Context, updates <-chan *api.Weather) {
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-heartbeat.C:
-			ping, stop := context.WithTimeout(ctx, 5*time.Second)
-			err := conn.Ping(ping)
-			stop()
-			if err != nil {
+		case v := <-updates:
+			if !s.push(ctx, v) {
 				return
 			}
-		case w := <-updates:
-			if w.Adcode == last.Adcode && w.CrawledAt.Equal(last.CrawledAt) {
-				continue
-			}
-			if write(w, ok) != nil {
+		case <-ping.C:
+			if !s.heartbeat(ctx) {
 				return
 			}
-			last = w
 		}
 	}
+}
+
+// heartbeat 在限定时间内等待对端确认，识别已失去响应的连接。
+func (s *subscription) heartbeat(ctx context.Context) bool {
+	deadline, end := context.WithTimeout(ctx, 5*time.Second)
+	defer end()
+	err := s.conn.Ping(deadline)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("天气心跳未确认", "request_id", s.who.ID, "cause", platform.Cause(err))
+	}
+	return err == nil
 }

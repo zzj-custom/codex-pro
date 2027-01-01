@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="940" viewBox="0 0 1200 940" role="img" aria-labelledby="title desc">
+<title id="title">codex-pro · 项目流程图</title><desc id="desc">一次前端请求的处理与收尾</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#4e6c80"/></marker></defs>
+<rect width="1200" height="940" fill="#f5f8fb"/>
+<g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<text x="52" y="49" text-anchor="start" font-size="16" font-weight="700" fill="#194e9b">CODEX-PRO     /     02   FLOW</text>
+<text x="1148" y="49" text-anchor="end" font-size="16" font-weight="500" fill="#47617a">V2.2    ·    2026.12</text>
+<text x="52" y="100" text-anchor="start" font-size="31" font-weight="700" fill="#142f48">项目流程图  /  一次前端请求的处理与收尾</text>
+<rect x="380" y="137" width="440" height="76" fill="#142f48" stroke="#142f48" stroke-width="1.6" rx="13"/>
+<text x="600" y="171" text-anchor="middle" font-size="21" font-weight="600" fill="#ffffff">接收 HTTP 或升级请求</text>
+<text x="600" y="199" text-anchor="middle" font-size="16" font-weight="400" fill="#d3e6f7">分配请求 ID，检查来源与限流</text>
+<path d="M600 215 V251" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="380" y="254" width="440" height="74" fill="#e5efff" stroke="#a1bfed" stroke-width="1.6" rx="13"/>
+<text x="600" y="287" text-anchor="middle" font-size="21" font-weight="600" fill="#194e9b">校验参数与身份格式</text>
+<text x="600" y="315" text-anchor="middle" font-size="16" font-weight="400" fill="#194e9b">选择路由、设置调用预算</text>
+<path d="M822 291 H888" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="891" y="254" width="260" height="74" fill="#fff4dc" stroke="#ebc880" stroke-width="1.6" rx="13"/>
+<text x="1021" y="287" text-anchor="middle" font-size="21" font-weight="600" fill="#8c5310">校验失败</text>
+<text x="1021" y="315" text-anchor="middle" font-size="16" font-weight="400" fill="#8c5310">返回安全错误并记日志</text>
+<path d="M600 330 V361 H215 V398" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M600 330 V398" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M600 361 H985 V398" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="55" y="400" width="320" height="82" fill="#e5efff" stroke="#a1bfed" stroke-width="1.6" rx="13"/>
+<text x="215" y="437" text-anchor="middle" font-size="21" font-weight="600" fill="#194e9b">普通业务请求</text>
+<text x="215" y="465" text-anchor="middle" font-size="16" font-weight="400" fill="#194e9b">登录、图片、点赞、一言、新闻</text>
+<path d="M215 484 V526" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="55" y="529" width="320" height="84" fill="#e2f5ed" stroke="#8bcab4" stroke-width="1.6" rx="13"/>
+<text x="215" y="567" text-anchor="middle" font-size="21" font-weight="600" fill="#09674f">一元 RPC</text>
+<text x="215" y="595" text-anchor="middle" font-size="16" font-weight="400" fill="#09674f">处理业务结果或错误分类</text>
+<path d="M215 615 V657" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="55" y="660" width="320" height="82" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="215" y="697" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">返回 JSON</text>
+<text x="215" y="725" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">统一业务码与请求 ID</text>
+<path d="M215 744 V779 H600 V813" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="440" y="400" width="320" height="82" fill="#e5efff" stroke="#a1bfed" stroke-width="1.6" rx="13"/>
+<text x="600" y="437" text-anchor="middle" font-size="21" font-weight="600" fill="#194e9b">原图下载</text>
+<text x="600" y="465" text-anchor="middle" font-size="16" font-weight="400" fill="#194e9b">透传条件头和范围</text>
+<path d="M600 484 V526" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="440" y="529" width="320" height="84" fill="#e2f5ed" stroke="#8bcab4" stroke-width="1.6" rx="13"/>
+<text x="600" y="567" text-anchor="middle" font-size="21" font-weight="600" fill="#09674f">R07 文件流</text>
+<text x="600" y="595" text-anchor="middle" font-size="16" font-weight="400" fill="#09674f">首部判定后逐块写入</text>
+<path d="M600 615 V657" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="440" y="660" width="320" height="82" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="600" y="697" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">按交付结果收尾</text>
+<text x="600" y="725" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">仅完整 200 / 206 异步调 R08</text>
+<path d="M600 744 V779 H600 V813" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="825" y="400" width="320" height="82" fill="#e5efff" stroke="#a1bfed" stroke-width="1.6" rx="13"/>
+<text x="985" y="437" text-anchor="middle" font-size="21" font-weight="600" fill="#194e9b">天气握手</text>
+<text x="985" y="465" text-anchor="middle" font-size="16" font-weight="400" fill="#194e9b">R10 检查启用状态后升级</text>
+<path d="M985 484 V526" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="825" y="529" width="320" height="84" fill="#e2f5ed" stroke="#8bcab4" stroke-width="1.6" rx="13"/>
+<text x="985" y="567" text-anchor="middle" font-size="21" font-weight="600" fill="#09674f">成功升级后调用 R11</text>
+<text x="985" y="595" text-anchor="middle" font-size="16" font-weight="400" fill="#09674f">选择地区，首帧成功再调 R12</text>
+<path d="M985 615 V657" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="825" y="660" width="320" height="82" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="985" y="697" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">持续推送到断开</text>
+<text x="985" y="725" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">去重、心跳、取消观察流</text>
+<path d="M985 744 V779 H600 V813" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="340" y="816" width="520" height="78" fill="#142f48" stroke="#142f48" stroke-width="1.6" rx="13"/>
+<text x="600" y="851" text-anchor="middle" font-size="21" font-weight="600" fill="#ffffff">脱敏后入队，按批次调用 R13</text>
+<text x="600" y="879" text-anchor="middle" font-size="16" font-weight="400" fill="#d3e6f7">记录最终状态与耗时，队列压力不阻塞前端</text>
+</g>
+</svg>

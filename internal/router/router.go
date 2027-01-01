@@ -1,54 +1,75 @@
+// Package router 统一注册前端入口，管理可信代理及关停期间的请求计数。
 package router
 
 import (
-	"log/slog"
+	"net/http"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 
-	"codex-pro/internal/config"
-	"codex-pro/internal/handler"
-	"codex-pro/internal/middleware"
-	"codex-pro/internal/pkg"
+	"pft.local/codex-pro/internal/handler"
+	m "pft.local/codex-pro/internal/middleware"
 )
 
-// New 是业务路由的唯一注册入口。全局中间件按恢复、链路、跨域、安全、日志的顺序执行，
-// 身份校验按具体接口挂载。公开下载可通过 TOML 切换为必须登录。
-func New(cfg config.Config, api handler.API, sink middleware.Sink) (*gin.Engine, error) {
-	gin.SetMode(cfg.Server.Mode)
-	r := gin.New()
-	if err := r.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+// HealthPath 仅供本机容器探针使用。
+const HealthPath = "/healthz"
+
+// Router 跟踪普通请求和升级连接，确保关停后不会继续接受工作。
+type Router struct {
+	engine  *gin.Engine
+	mu      sync.Mutex
+	closing bool
+	active  sync.WaitGroup
+}
+
+// New 建立可信代理与中间件链，集中注册全部十三个公开入口。
+func New(h handler.Handler) (*Router, error) {
+	gin.SetMode(gin.ReleaseMode)
+	g := gin.New()
+	g.RedirectTrailingSlash = false
+	if err := g.SetTrustedProxies(h.Config.Server.Proxies); err != nil {
 		return nil, err
 	}
-	r.Use(
-		middleware.Recovery(cfg, sink),
-		middleware.RequestID,
-		middleware.CORS(cfg.Server.AllowedOrigins),
-		middleware.Limits(cfg.Server),
-		middleware.RequestLog(cfg.RequestLog),
-	)
-	r.NoRoute(func(c *gin.Context) {
-		pkg.Reply(c, nil, pkg.Missing)
-	})
-	required, optional := middleware.Auth(api.Auth, true), middleware.Auth(api.Auth, false)
-	v1 := r.Group("/api/v1")
-	auth := v1.Group("/auth")
-	auth.POST("/email-codes", middleware.Hourly(cfg.Auth.SendPerHour), api.Send)
-	auth.POST("/login", middleware.Hourly(cfg.Auth.LoginPerHour), api.Login)
-	auth.POST("/logout", required, api.Logout)
-	images := v1.Group("/images")
-	images.GET("", optional, api.List)
-	images.GET("/:id", optional, api.Detail)
-	download := gin.HandlersChain{api.Download}
-	if cfg.Server.DownloadRequiresLogin {
-		download = gin.HandlersChain{required, api.Download}
+	// 在业务中间件之前注册，避免探针消耗限流额度或产生访问日志。
+	g.GET(HealthPath, m.Recover, h.Health)
+	g.Use(m.Trace(h.Queue), m.Recover, m.Origin(h.Config.Server.Origins), m.Limits(h.Config.Server.Rate), m.BodyLimit)
+	g.NoRoute(func(c *gin.Context) { m.Fail(c, 40400, "未匹配到接口，请检查请求路径和 HTTP 方法") })
+	v := g.Group("/api/v1")
+	v.POST("/auth/email-codes", h.Send)
+	v.POST("/auth/login", h.Login)
+	v.POST("/auth/logout", h.Logout)
+	v.GET("/images", h.Images)
+	v.GET("/images/:id", h.Image)
+	v.GET("/images/:id/download", h.Download)
+	v.PUT("/images/:id/like", h.Like)
+	v.DELETE("/images/:id/like", h.Like)
+	v.GET("/daily-quotes", h.Quote)
+	v.GET("/weather/ws", h.Weather)
+	v.GET("/news", h.News)
+	v.GET("/news/details", h.News)
+	v.GET("/news/:id", h.NewsById)
+	return &Router{engine: g}, nil
+}
+
+// ServeHTTP 在同一把锁下检查关闭状态并登记请求，防止排空期间新增工作。
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		w.WriteHeader(503)
+		return
 	}
-	images.GET("/:id/download", download...)
-	images.PUT("/:id/like", required, api.SetLike)
-	images.DELETE("/:id/like", required, api.SetLike)
-	v1.GET("/daily-quotes", api.Quote)
-	v1.GET("/weather/ws", middleware.Hourly(max(1, cfg.Weather.RequestsPerHour)), api.Weather.Serve)
-	for _, route := range r.Routes() {
-		slog.Info("route", "method", route.Method, "path", route.Path)
-	}
-	return r, nil
+	r.active.Add(1)
+	r.mu.Unlock()
+	defer r.active.Done()
+	r.engine.ServeHTTP(w, req)
+}
+
+// Wait 拒绝新请求并等待所有已登记处理器，包括 HTTP 升级后的长连接。
+// http.Server.Shutdown 不等待升级后的 WebSocket，独立等待防止提前关闭日志队列。
+func (r *Router) Wait() {
+	r.mu.Lock()
+	r.closing = true
+	r.mu.Unlock()
+	r.active.Wait()
 }

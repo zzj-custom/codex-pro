@@ -1,149 +1,86 @@
+// Package config 定义本服务可接受的 TOML 字段、环境覆盖范围及启动校验。
 package config
 
-import "time"
+import (
+	"errors"
+	"os"
+	"strings"
+	"time"
 
+	"pft.local/codex-pro/internal/platform"
+)
+
+// GRPC 只管理客户端传输与回执等待预算，服务端仍可设置更短的截止时间。
+type GRPC struct {
+	platform.Transport
+	ConnectTimeout       time.Duration `toml:"connect_timeout"`
+	MaxReconnectDelay    time.Duration `toml:"max_reconnect_delay"`
+	MaxInFlight          int           `toml:"max_in_flight"`
+	RequestTimeout       time.Duration `toml:"request_timeout"`
+	EmailTimeout         time.Duration `toml:"email_timeout"`
+	WeatherStatusTimeout time.Duration `toml:"weather_status_timeout"`
+	WeatherSelectTimeout time.Duration `toml:"weather_select_timeout"`
+	DownloadTimeout      time.Duration `toml:"download_timeout"`
+	LogTimeout           time.Duration `toml:"log_timeout"`
+}
+
+type Queue struct {
+	LogCapacity      int           `toml:"log_capacity"`
+	DownloadCapacity int           `toml:"download_capacity"`
+	LogBatchSize     int           `toml:"log_batch_size"`
+	FlushInterval    time.Duration `toml:"flush_interval"`
+	DrainTimeout     time.Duration `toml:"drain_timeout"`
+}
+
+// Config 按 HTTP 入口、内部调用和异步队列划分。
 type Config struct {
-	App        App        `toml:"app"`
-	Server     Server     `toml:"server"`
-	MySQL      MySQL      `toml:"mysql"`
-	Redis      Redis      `toml:"redis"`
-	Log        Log        `toml:"log"`
-	RequestLog RequestLog `toml:"request_log"`
-	Auth       Auth       `toml:"auth"`
-	SMTP       SMTP       `toml:"smtp"`
-	Storage    Storage    `toml:"storage"`
-	Crawler    Crawler    `toml:"crawler"`
-	Weather    Weather    `toml:"weather"`
-	Cron       Cron       `toml:"cron"`
+	GRPC   GRPC
+	Queue  Queue
+	Server struct {
+		Header       time.Duration `toml:"read_header_timeout"`
+		Shutdown     time.Duration `toml:"shutdown_timeout"`
+		Address      string
+		Read         time.Duration `toml:"read_timeout"`
+		Write        time.Duration `toml:"write_timeout"`
+		Idle         time.Duration `toml:"idle_timeout"`
+		Origins      []string      `toml:"allowed_origins"`
+		Proxies      []string      `toml:"trusted_proxies"`
+		DownloadAuth bool          `toml:"download_requires_login"`
+		Rate         int
+	}
 }
 
-type App struct {
-	Name     string `toml:"name"`
-	Env      string `toml:"env"`
-	Timezone string `toml:"timezone"`
+// ApplyEnv 只覆盖显式提供的变量，保留 TOML 缺省值。错误中只显示键名。
+func (c *Config) ApplyEnv() error {
+	if address, ok := os.LookupEnv("APP_GRPC_ADDRESS"); ok {
+		c.GRPC.Address = address
+	}
+	if origins, ok := os.LookupEnv("APP_ALLOWED_ORIGINS"); ok {
+		c.Server.Origins = strings.FieldsFunc(origins, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	if v, ok := os.LookupEnv("APP_DOWNLOAD_REQUIRES_LOGIN"); ok {
+		if v != "true" && v != "false" {
+			return errors.New("APP_DOWNLOAD_REQUIRES_LOGIN 必须是布尔值")
+		}
+		c.Server.DownloadAuth = v == "true"
+	}
+	return nil
 }
 
-type Server struct {
-	Host                  string        `toml:"host"`
-	Port                  int           `toml:"port"`
-	Mode                  string        `toml:"mode"`
-	ReadTimeout           time.Duration `toml:"read_timeout"`
-	WriteTimeout          time.Duration `toml:"write_timeout"`
-	IdleTimeout           time.Duration `toml:"idle_timeout"`
-	ShutdownTimeout       time.Duration `toml:"shutdown_timeout"`
-	MaxRequestBodyBytes   int64         `toml:"max_request_body_bytes"`
-	TrustedProxies        []string      `toml:"trusted_proxies"`
-	AllowedOrigins        []string      `toml:"allowed_origins"`
-	RequestsPerSecond     int           `toml:"requests_per_second"`
-	DownloadRequiresLogin bool          `toml:"download_requires_login"`
-}
-
-type MySQL struct {
-	Addr               string        `toml:"addr"`
-	User               string        `toml:"user"`
-	Password           string        `toml:"password"`
-	Database           string        `toml:"database"`
-	TablePrefix        string        `toml:"table_prefix"`
-	MaxOpenConns       int           `toml:"max_open_conns"`
-	MaxIdleConns       int           `toml:"max_idle_conns"`
-	ConnMaxLifetime    time.Duration `toml:"conn_max_lifetime"`
-	SlowQueryThreshold time.Duration `toml:"slow_query_threshold"`
-	AutoMigrate        bool          `toml:"auto_migrate"`
-}
-
-type Redis struct {
-	Addr         string        `toml:"addr"`
-	Password     string        `toml:"password"`
-	DB           int           `toml:"db"`
-	DialTimeout  time.Duration `toml:"dial_timeout"`
-	ReadTimeout  time.Duration `toml:"read_timeout"`
-	WriteTimeout time.Duration `toml:"write_timeout"`
-	PoolSize     int           `toml:"pool_size"`
-	KeyPrefix    string        `toml:"key_prefix"`
-}
-
-type Log struct {
-	Level                string        `toml:"level"`
-	Stdout               bool          `toml:"stdout"`
-	FilePath             string        `toml:"file_path"`
-	MaxSizeMB            int           `toml:"max_size_mb"`
-	MaxBackups           int           `toml:"max_backups"`
-	MaxAgeDays           int           `toml:"max_age_days"`
-	Compress             bool          `toml:"compress"`
-	SlowRequestThreshold time.Duration `toml:"slow_request_threshold"`
-}
-
-type RequestLog struct {
-	Enabled            bool          `toml:"enabled"`
-	QueueSize          int           `toml:"queue_size"`
-	BatchSize          int           `toml:"batch_size"`
-	FlushInterval      time.Duration `toml:"flush_interval"`
-	WorkerCount        int           `toml:"worker_count"`
-	RecordResponseBody bool          `toml:"record_response_body"`
-	MaxBodyLength      int           `toml:"max_body_length"`
-	RetentionDays      int           `toml:"retention_days"`
-}
-
-type Auth struct {
-	CodeLength         int           `toml:"code_length"`
-	CodeTTL            time.Duration `toml:"code_ttl"`
-	CodeResendInterval time.Duration `toml:"code_resend_interval"`
-	MaxVerifyAttempts  int           `toml:"max_verify_attempts"`
-	SendPerHour        int           `toml:"send_per_hour"`
-	LoginPerHour       int           `toml:"login_per_hour"`
-	JWTSecret          string        `toml:"jwt_secret"`
-	JWTIssuer          string        `toml:"jwt_issuer"`
-	AccessTokenTTL     time.Duration `toml:"access_token_ttl"`
-}
-
-type SMTP struct {
-	Host       string        `toml:"host"`
-	Port       int           `toml:"port"`
-	Username   string        `toml:"username"`
-	Password   string        `toml:"password"`
-	FromName   string        `toml:"from_name"`
-	UseSSL     bool          `toml:"use_ssl"`
-	Timeout    time.Duration `toml:"timeout"`
-	RetryCount int           `toml:"retry_count"`
-}
-
-type Storage struct {
-	ImageDir      string `toml:"image_dir"`
-	MaxImageBytes int64  `toml:"max_image_bytes"`
-}
-
-type Crawler struct {
-	HTTPTimeout  time.Duration `toml:"http_timeout"`
-	RetryCount   int           `toml:"retry_count"`
-	RetryBackoff time.Duration `toml:"retry_backoff"`
-	UserAgent    string        `toml:"user_agent"`
-	Bing         Bing          `toml:"bing"`
-	Iciba        Iciba         `toml:"iciba"`
-}
-
-type Bing struct {
-	APIURL string `toml:"api_url"`
-	Mkt    string `toml:"mkt"`
-	Idx    int    `toml:"idx"`
-}
-
-type Iciba struct {
-	APIURL string `toml:"api_url"`
-}
-
-type Weather struct {
-	AmapKey         string        `toml:"amap_key"`
-	Timeout         time.Duration `toml:"timeout"`
-	RequestsPerHour int           `toml:"requests_per_hour"`
-}
-
-type Cron struct {
-	BingSpec       string        `toml:"bing_spec"`
-	QuoteSpec      string        `toml:"quote_spec"`
-	QuoteRetrySpec string        `toml:"quote_retry_spec"`
-	CleanupSpec    string        `toml:"cleanup_spec"`
-	EnableLock     bool          `toml:"enable_lock"`
-	LockTTL        time.Duration `toml:"lock_ttl"`
-	Timeout        time.Duration `toml:"timeout"`
-	RunOnStartup   bool          `toml:"run_on_startup"`
+// Validate 在启动前检查跨层时间预算和 gRPC 日志批次上限。
+func (c Config) Validate() error {
+	s, g, q := c.Server, c.GRPC, c.Queue
+	if s.Address == "" || s.Rate < 1 || min(s.Header, s.Read, s.Write, s.Idle, s.Shutdown) <= 0 {
+		return errors.New("server 地址不能为空，限流和超时须为正数")
+	}
+	if g.Address == "" || g.MaxInFlight < 1 || min(g.ConnectTimeout, g.MaxReconnectDelay, g.RequestTimeout, g.EmailTimeout, g.WeatherSelectTimeout, g.WeatherStatusTimeout, g.DownloadTimeout, g.LogTimeout) <= 0 {
+		return errors.New("grpc 地址不能为空，并发数与各项超时须为正数")
+	}
+	if s.Write <= max(g.DownloadTimeout, g.RequestTimeout, g.EmailTimeout, g.WeatherStatusTimeout) {
+		return errors.New("server.write_timeout 必须大于 HTTP 对应的 gRPC 超时")
+	}
+	if q.LogCapacity < 1 || q.DownloadCapacity < 1 || q.LogBatchSize < 1 || q.LogBatchSize > 200 || min(q.FlushInterval, q.DrainTimeout) <= 0 {
+		return errors.New("queue 容量和时间须为正数，log_batch_size 须在 1 到 200 之间")
+	}
+	return nil
 }

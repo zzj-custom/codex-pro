@@ -1,5 +1,1 @@
-[app]
-env = "dev"
-
-[log]
-level = "debug"
+# 开发环境沿用基础配置，机器专属覆盖写入 config.local.toml。

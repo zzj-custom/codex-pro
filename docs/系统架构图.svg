@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="940" viewBox="0 0 1200 940" role="img" aria-labelledby="title desc">
+<title id="title">codex-pro · 系统架构图</title><desc id="desc">前端入口与数据服务边界</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#4e6c80"/></marker></defs>
+<rect width="1200" height="940" fill="#f5f8fb"/>
+<g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<text x="52" y="49" text-anchor="start" font-size="16" font-weight="700" fill="#194e9b">CODEX-PRO     /     01   ARCHITECTURE</text>
+<text x="1148" y="49" text-anchor="end" font-size="16" font-weight="500" fill="#47617a">V2.2    ·    2026.12</text>
+<text x="52" y="100" text-anchor="start" font-size="31" font-weight="700" fill="#142f48">系统架构图  /  前端入口与数据服务边界</text>
+<rect x="360" y="138" width="480" height="78" fill="#142f48" stroke="#142f48" stroke-width="1.6" rx="13"/>
+<text x="600" y="173" text-anchor="middle" font-size="21" font-weight="600" fill="#ffffff">浏览器与移动端</text>
+<text x="600" y="201" text-anchor="middle" font-size="16" font-weight="400" fill="#d3e6f7">HTTPS / WSS    ·    /api/v1</text>
+<path d="M600 218 V258" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="50" y="261" width="1100" height="168" fill="#e5efff" stroke="#a1bfed" stroke-width="1.6" rx="18"/>
+<text x="78" y="299" text-anchor="start" font-size="22" font-weight="600" fill="#194e9b">codex-pro     /     前端接口服务     ·     8080</text>
+<rect x="75" y="320" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="235" y="358.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">Gin 入口</text>
+<text x="235" y="386.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">路由、来源、限流、请求 ID</text>
+<rect x="440" y="320" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="600" y="358.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">协议处理</text>
+<text x="600" y="386.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">JSON、文件流、WebSocket</text>
+<rect x="805" y="320" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="965" y="358.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">gRPC 客户端</text>
+<text x="965" y="386.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">连接复用、访问日志批次</text>
+<path d="M396 362 H436" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M762 362 H802" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M600 432 V521" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="625" y="485" text-anchor="start" font-size="18" font-weight="500" fill="#47617a">内网 gRPC   ·   mTLS   ·   一元调用与服务端流</text>
+<rect x="50" y="524" width="1100" height="168" fill="#e2f5ed" stroke="#8bcab4" stroke-width="1.6" rx="18"/>
+<text x="78" y="562" text-anchor="start" font-size="22" font-weight="600" fill="#09674f">codex-base     /     采集与数据服务     ·     9090</text>
+<rect x="75" y="583" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="235" y="621.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">gRPC 服务</text>
+<text x="235" y="649.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">认证、查询、命令、日志</text>
+<rect x="440" y="583" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="600" y="621.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">业务与存储</text>
+<text x="600" y="649.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">事务、文件、天气分发</text>
+<rect x="805" y="583" width="320" height="85" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="965" y="621.5" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">任务与适配器</text>
+<text x="965" y="649.5" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">定时采集、Kafka 生产与消费</text>
+<path d="M396 625 H436" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M762 625 H802" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M235 694 V763" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M600 694 V763" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M965 694 V763" stroke="#4e6c80" stroke-width="2.2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="75" y="766" width="320" height="88" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="235" y="806" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">MySQL  /  Redis</text>
+<text x="235" y="834" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">业务表、缓存、锁与通知</text>
+<rect x="440" y="766" width="320" height="88" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="600" y="806" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">图片数据卷</text>
+<text x="600" y="834" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">base 共享读写，按日存档</text>
+<rect x="805" y="766" width="320" height="88" fill="#ffffff" stroke="#ccd9e4" stroke-width="1.6" rx="13"/>
+<text x="965" y="806" text-anchor="middle" font-size="21" font-weight="600" fill="#19374b">第三方服务</text>
+<text x="965" y="834" text-anchor="middle" font-size="16" font-weight="400" fill="#19374b">Bing、词霸、高德、SMTP、极速数据</text>
+<text x="600" y="906" text-anchor="middle" font-size="17" font-weight="500" fill="#47617a">前端仅访问 pro。数据库、缓存、图片卷和第三方凭据均由 base 管理。</text>
+</g>
+</svg>

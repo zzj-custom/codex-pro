@@ -1,0 +1,190 @@
+syntax = "proto3";
+// Package api 保存 codex.base.v1 的本地协议快照与生成绑定，变更通过 proto 同步。
+package codex.base.v1;
+option go_package = "pft.local/codex-base/api";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+service AuthService {
+  // SendEmailCode 校验可信客户端地址，发码成功后只返回有效期和冷却期。
+  rpc SendEmailCode(SendEmailCodeRequest) returns (CodeReceipt);
+  // Login 将邮箱、验证码和来源地址交给身份用例，只映射公开资料与令牌。
+  rpc Login(LoginRequest) returns (LoginResult);
+  // Logout 强制核验当前会话并请求撤销，不接受客户端指定其他账户。
+  rpc Logout(google.protobuf.Empty) returns (google.protobuf.Empty);
+}
+message SendEmailCodeRequest { string email = 1; }
+message CodeReceipt { uint32 expires_in = 1; uint32 resend_after = 2; }
+message LoginRequest { string email = 1; string code = 2; }
+message LoginResult {
+  string access_token = 1;
+  string token_type = 2;
+  uint32 expires_in = 3;
+  bool is_new_user = 4;
+  UserProfile user = 5;
+}
+message UserProfile { uint64 id = 1; string email = 2; string nickname = 3; string avatar = 4; }
+
+service ImageService {
+  // ListImages 校验分页筛选条件并按可选身份合并每张图片的点赞状态。
+  rpc ListImages(ListImagesRequest) returns (ImagePage);
+  // GetImage 按图片编号和可选身份获取公开详情，无效编号提前拒绝。
+  rpc GetImage(ImageId) returns (Image);
+  // SetImageLike 要求明确的目标状态与有效身份，返回事务确认后的点赞总数。
+  rpc SetImageLike(LikeRequest) returns (LikeResult);
+  // DownloadImage 核对下载权限，用标准库处理条件与区间请求并转发为响应流。
+  rpc DownloadImage(DownloadRequest) returns (stream DownloadPart);
+  // RecordDownload 接收网关确认的单次交付计数，禁止将失联请求自动重放。
+  rpc RecordDownload(ImageId) returns (google.protobuf.Empty);
+}
+message ListImagesRequest {
+  uint32 page = 1;
+  uint32 page_size = 2;
+  optional string start_date = 3;
+  optional string end_date = 4;
+  optional string keyword = 5;
+  optional bool only_downloaded = 6;
+}
+message ImagePage { repeated Image items = 1; uint64 total = 2; uint32 page = 3; uint32 page_size = 4; }
+message ImageId { uint64 id = 1; }
+message Image {
+  uint64 id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  string date = 3;
+  string title = 4;
+  string copyright = 5;
+  string copyright_link = 6;
+  string uhd_url = 7;
+  int64 file_size = 8;
+  uint32 width = 9;
+  uint32 height = 10;
+  string resolution_tag = 11;
+  uint32 download_status = 12;
+  uint64 like_count = 13;
+  uint64 download_count = 14;
+  bool is_liked = 15;
+}
+message LikeRequest { uint64 image_id = 1; optional bool liked = 2; }
+message LikeResult { uint64 image_id = 1; uint64 like_count = 2; bool is_liked = 3; }
+message DownloadRequest {
+  uint64 id = 1;
+  optional string range = 2;
+  optional string if_range = 3;
+  optional string if_none_match = 4;
+  optional string if_modified_since = 5;
+  optional string if_match = 6;
+  optional string if_unmodified_since = 7;
+}
+message DownloadPart { oneof part { DownloadHead head = 1; bytes chunk = 2; } }
+message DownloadHead {
+  uint32 status = 1;
+  optional string content_type = 2;
+  optional int64 content_length = 3;
+  optional string content_range = 4;
+  optional string etag = 5;
+  optional google.protobuf.Timestamp last_modified = 6;
+  optional string date = 7;
+  optional string resolution_tag = 8;
+  optional string location = 9;
+}
+service QuoteService { rpc GetDailyQuote(QuoteRequest) returns (DailyQuote); }
+message QuoteRequest { optional string date = 1; bool fallback_latest = 2; }
+message DailyQuote {
+  string date = 1;
+  string content = 2;
+  string note = 3;
+  string translation = 4;
+  string author = 5;
+  string caption = 6;
+  string picture = 7;
+  string picture2 = 8;
+  string tts = 9;
+  bool is_fallback = 10;
+}
+service WeatherService {
+  // GetWeatherStatus 只报告天气能力是否启用，探测请求不会改变当前地区。
+  rpc GetWeatherStatus(google.protobuf.Empty) returns (WeatherStatus);
+  // SelectWeather 提交一次主动地区选择，成功时返回可立即推送的快照。
+  rpc SelectWeather(SelectWeatherRequest) returns (Weather);
+  // WatchWeather 将去重后的共享快照写入观察流，调用方断开即释放订阅。
+  rpc WatchWeather(google.protobuf.Empty) returns (stream Weather);
+}
+message WeatherStatus { bool enabled = 1; }
+message SelectWeatherRequest { optional string address = 1; }
+message Weather {
+  string region = 1;
+  string province = 2;
+  string adcode = 3;
+  double temperature = 4;
+  string condition = 5;
+  double temp_max = 6;
+  double temp_min = 7;
+  optional uint32 humidity = 8;
+  string wind_direction = 9;
+  string wind_power = 10;
+  google.protobuf.Timestamp report_time = 11;
+  google.protobuf.Timestamp forecast_time = 12;
+  google.protobuf.Timestamp crawled_at = 13;
+  repeated Forecast daily = 14;
+}
+message Forecast {
+  string date = 1;
+  string day_weather = 2;
+  string night_weather = 3;
+  double temp_max = 4;
+  double temp_min = 5;
+}
+service LogService { rpc AppendRequestLogs(LogBatch) returns (LogReceipt); }
+message LogBatch { repeated RequestLog entries = 1; }
+message RequestLog {
+  string request_id = 1;
+  string method = 2;
+  string path = 3;
+  string route_pattern = 4;
+  string raw_query = 5;
+  uint32 status_code = 6;
+  string client_ip = 7;
+  string user_agent = 8;
+  string referer = 9;
+  uint64 user_id = 10;
+  int64 latency_ms = 11;
+  string request_body = 12;
+  string response_body = 13;
+  int64 response_size = 14;
+  string error_msg = 15;
+  google.protobuf.Timestamp created_at = 16;
+}
+message LogReceipt { uint32 accepted = 1; }
+
+service NewsService {
+  // ListNews 映射摘要页和总数，空页保留分页信息。
+  rpc ListNews(NewsListRequest) returns (NewsPage);
+  // ListNewsDetails 以正文模式查询小页数据，逐条组装可阅读详情。
+  rpc ListNewsDetails(NewsListRequest) returns (NewsDetailsPage);
+  // GetNews 将单篇可见文章转换为与分页详情一致的结构。
+  rpc GetNews(NewsId) returns (NewsDetail);
+}
+message NewsListRequest {
+  optional uint32 page = 1;
+  optional uint32 page_size = 2;
+  optional string start_date = 3;
+  optional string end_date = 4;
+}
+message NewsId { uint64 id = 1; }
+message NewsSummary {
+  uint64 id = 1;
+  string source = 2;
+  string source_item_id = 3;
+  string title = 4;
+  string publisher = 5;
+  string summary = 6;
+  string cover_url = 7;
+  string source_url = 8;
+  google.protobuf.Timestamp published_at = 9;
+  string channel = 10;
+  string category = 11;
+  string author = 12;
+}
+message NewsDetail { NewsSummary article = 1; string content = 2; google.protobuf.Timestamp crawled_at = 3; }
+message NewsPage { repeated NewsSummary items = 1; uint64 total = 2; uint32 page = 3; uint32 page_size = 4; }
+message NewsDetailsPage { repeated NewsDetail items = 1; uint64 total = 2; uint32 page = 3; uint32 page_size = 4; }

@@ -1,137 +1,35 @@
-# 基础配置。环境配置只需声明差异项，最后由 APP_ 环境变量覆盖。
-# 时间间隔使用 Go duration 语法，支持 ms、s、m、h。业务日期按 timezone 计算。
-[app]
-name = "codex-server"
-env = "dev"
-timezone = "Asia/Shanghai"
-
-# HTTP 服务。默认不信任转发头，也不允许浏览器跨域。
-# 反向代理部署时，请只将受控代理的 IP 或 CIDR 写入 trusted_proxies。
+# 仅包含网关配置。环境文件只写差异，进程环境变量优先。
 [server]
-host = "0.0.0.0"
-port = 8080
-mode = "release"
+address = ":8080"
+read_header_timeout = "5s"
 read_timeout = "15s"
 write_timeout = "60s"
 idle_timeout = "120s"
 shutdown_timeout = "30s"
-max_request_body_bytes = 2097152
-trusted_proxies = []
 allowed_origins = []
-requests_per_second = 1000
+trusted_proxies = []
 download_requires_login = false
+rate = 1000
 
-# 主库。Compose 首次启动创建 app 库和普通应用用户，GORM 负责建表。
-# 使用独立迁移流程时，可将 auto_migrate 设为 false。
-[mysql]
-addr = "127.0.0.1:3306"
-user = "app"
-password = "${APP_MYSQL_PASSWORD}"
-database = "app"
-table_prefix = "codex_"
-max_open_conns = 100
-max_idle_conns = 20
-conn_max_lifetime = "1h"
-slow_query_threshold = "200ms"
-auto_migrate = true
+# gRPC 客户端。超时覆盖等待回执的全过程，断线不重放写入。
+[grpc]
+address = "${APP_GRPC_ADDRESS}"
+dir = "certs"
+tls = false
+connect_timeout = "5s"
+max_reconnect_delay = "5s"
+max_in_flight = 512
+request_timeout = "5s"
+email_timeout = "25s"
+weather_status_timeout = "1s"
+weather_select_timeout = "16s"
+download_timeout = "55s"
+log_timeout = "8s"
 
-# Redis 缓存、发送冷却和定时任务锁。多实例必须使用同一数据库和键前缀。
-[redis]
-addr = "127.0.0.1:6379"
-password = "${APP_REDIS_PASSWORD}"
-db = 0
-dial_timeout = "2s"
-read_timeout = "1s"
-write_timeout = "1s"
-pool_size = 50
-key_prefix = "codex:"
-
-# JSON 日志同时写到控制台与滚动文件，按 MB 限制单文件，按天数和数量保留归档。
-[log]
-level = "info"
-stdout = true
-file_path = "./logs/app.log"
-max_size_mb = 200
-max_backups = 14
-max_age_days = 30
-compress = true
-slow_request_threshold = "500ms"
-
-# 请求日志异步入库。每个 worker 独立攒批，队列满时丢弃新日志并汇总告警。
-# max_body_length 的单位为字节。响应体默认不记录，下载接口始终排除。
-[request_log]
-enabled = true
-queue_size = 10000
-batch_size = 200
+# 本地异步队列。访问记录和下载计数分别消费，排空时共用时间预算。
+[queue]
+log_capacity = 10000
+download_capacity = 1024
+log_batch_size = 200
 flush_interval = "3s"
-worker_count = 2
-record_response_body = false
-max_body_length = 4096
-retention_days = 30
-
-# 发码和登录限流分别按每个 IP 每小时统计。验证码为六位数字，最多尝试 5 次。
-# APP_JWT_SECRET 至少 32 字节，所有实例必须一致。请勿将真实值写入 TOML。
-[auth]
-code_length = 6
-code_ttl = "5m"
-code_resend_interval = "60s"
-max_verify_attempts = 5
-send_per_hour = 20
-login_per_hour = 120
-jwt_secret = "${APP_JWT_SECRET}"
-jwt_issuer = "codex-server"
-access_token_ttl = "24h"
-
-# SMTP 账号为发件邮箱，password 通常需要使用服务商的授权码。
-# 465 通常使用隐式 TLS。切换到 587 时，设 use_ssl=false 以强制 STARTTLS。
-[smtp]
-host = "smtp.qq.com"
-port = 465
-username = "${APP_SMTP_USERNAME}"
-password = "${APP_SMTP_PASSWORD}"
-from_name = "Codex 每日图集"
-use_ssl = true
-timeout = "10s"
-retry_count = 1
-
-# 图片按年月写入 image_dir 下的 bing 子目录。默认上限 50 MiB。
-[storage]
-image_dir = "./storage/images"
-max_image_bytes = 52428800
-
-# 每个候选地址独立计算重试次数。2s 起步，之后每次等待时间翻倍。
-[crawler]
-http_timeout = "20s"
-retry_count = 3
-retry_backoff = "2s"
-user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
-
-# idx=0 获取今天的图片。优先尝试 UHD，失败后再尝试 1920x1080 和源站默认地址。
-[crawler.bing]
-api_url = "https://www.bing.com/HPImageArchive.aspx"
-mkt = "zh-CN"
-idx = 0
-
-# 每日一言保存第三方配图和音频 URL，不另外下载音频。
-[crawler.iciba]
-api_url = "https://open.iciba.com/dsapi/"
-
-# 高德 Web 服务 Key 仅从环境变量读取。留空时停用天气采集，其他业务不受影响。
-# timeout 覆盖等锁、地址解析、实况、预报、入库与缓存发布。按 IP 限制公开查询频率。
-[weather]
-amap_key = "${APP_WEATHER_AMAP_KEY}"
-timeout = "15s"
-requests_per_hour = 120
-
-# 五段表达式精确到分，六段表达式首位为秒。任务按 app.timezone 调度。
-# 00:10 和 00:30 仅在当日一言缺失时补抓。清理任务默认在 00:30:00 执行。
-# 锁的有效期应长于整个任务超时，以覆盖所有重试。
-[cron]
-bing_spec = "0 0 * * *"
-quote_spec = "0 0 * * *"
-quote_retry_spec = "10,30 0 * * *"
-cleanup_spec = "0 30 0 * * *"
-enable_lock = true
-lock_ttl = "30m"
-timeout = "10m"
-run_on_startup = true
+drain_timeout = "10s"
